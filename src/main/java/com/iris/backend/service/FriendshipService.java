@@ -67,10 +67,6 @@ public class FriendshipService {
 
     // --- Freundesliste ---
 
-    public List<User> getFriendsAsEntities(UUID userId) {
-        return friendshipRepository.findFriends(userId);
-    }
-
     /** Die Freunde, mit denen man am meisten zu tun hat, zuerst. */
     public List<UserDTO> getFriends(User user) {
         return toDTOs(friendshipRepository.findFriends(user.getId()));
@@ -78,7 +74,7 @@ public class FriendshipService {
 
     @Transactional
     public void removeFriend(User user, UUID friendId) {
-        friendshipRepository.delete(requireFriendship(user, friendId, HttpStatus.NOT_FOUND));
+        delete(requireFriendship(user, friendId, HttpStatus.NOT_FOUND));
     }
 
     // --- Anfragen ---
@@ -124,7 +120,7 @@ public class FriendshipService {
 
     @Transactional
     public void rejectFriendRequest(UUID friendshipId, User user) {
-        friendshipRepository.delete(requireReceivedRequest(friendshipId, user));
+        delete(requireReceivedRequest(friendshipId, user));
     }
 
     @Transactional
@@ -133,7 +129,7 @@ public class FriendshipService {
         if (!isFrom(request, user.getId())) {
             throw requestNotFound();
         }
-        friendshipRepository.delete(request);
+        delete(request);
     }
 
     @Transactional(readOnly = true)
@@ -161,7 +157,7 @@ public class FriendshipService {
         if (!userRepository.existsById(targetId)) {
             throw new ResponseStatusException(HttpStatus.NOT_FOUND, "User not found.");
         }
-        friendshipRepository.findBetween(user.getId(), targetId).ifPresent(friendshipRepository::delete);
+        friendshipRepository.findBetween(user.getId(), targetId).ifPresent(this::delete);
         userBlockRepository.block(user.getId(), targetId);
     }
 
@@ -286,6 +282,11 @@ public class FriendshipService {
 
     private FriendAtSpotDTO friendsAt(GalleryFeedItemDTO place, List<UUID> userIds, Map<UUID, User> friends) {
         return new FriendAtSpotDTO(place, toDTOs(userIds.stream().map(friends::get).toList()));
+    }
+
+    /** Im Gegensatz zu delete() kein Fehler, wenn ein gleichzeitiger Request schneller war. */
+    private void delete(Friendship friendship) {
+        friendshipRepository.deleteAllByIdInBatch(List.of(friendship.getId()));
     }
 
     private List<UserDTO> toDTOs(List<User> users) {

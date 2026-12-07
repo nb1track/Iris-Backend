@@ -47,7 +47,7 @@ public class PhotoController {
     }
 
     /** Bis zu 10 Fotos; metadata: JSON-Array in derselben Reihenfolge. Alle oder keines. */
-    @PostMapping("/batch-upload")
+    @PostMapping(value = "/batch-upload", consumes = "multipart/form-data")
     @ResponseStatus(HttpStatus.CREATED)
     public List<PhotoUploadResponse> uploadPhotos(@AuthenticationPrincipal User user,
                                                   @RequestParam("files") List<MultipartFile> files,

@@ -7,7 +7,7 @@ import java.time.OffsetDateTime;
 import java.util.UUID;
 
 @Entity
-@Table(name = "custom_place_challenges")
+@Table(name = "custom_place_challenges", uniqueConstraints = @UniqueConstraint(columnNames = {"custom_place_id", "challenge_definition_id"}))
 @Getter
 @Setter
 public class CustomPlaceChallenge {

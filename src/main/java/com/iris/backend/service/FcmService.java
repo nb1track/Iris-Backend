@@ -12,12 +12,14 @@ import org.springframework.stereotype.Service;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.function.Supplier;
 
 @Service
 @Profile("!test")
 public class FcmService {
 
     private static final Logger logger = LoggerFactory.getLogger(FcmService.class);
+    private static final int MAX_TOKENS = 500;
 
     @Async
     public void sendNewPhotoNotification(List<String> tokens, Photo photo) {
@@ -25,33 +27,11 @@ public class FcmService {
             return;
         }
 
-        // MulticastMessage ist weiterhin korrekt, aber wir nutzen die neue Send-Methode
-        MulticastMessage message = MulticastMessage.builder()
-                .putAllData(Map.of(
-                        "type", "NEW_FRIEND_PHOTO",
-                        "photoId", photo.getId().toString(),
-                        "storageUrl", photo.getStorageUrl(),
-                        "uploaderUsername", photo.getUploader().getUsername()
-                ))
-                .addAllTokens(tokens)
-                .build();
-        try {
-            // WICHTIG: sendEachForMulticast statt sendMulticast verwenden!
-            // sendEachForMulticast nutzt die HTTP v1 API.
-            BatchResponse response = FirebaseMessaging.getInstance().sendEachForMulticast(message);
-
-            logger.info("Successfully sent FCM message to {} devices.", response.getSuccessCount());
-
-            if (response.getFailureCount() > 0) {
-                logger.warn("Failed to send FCM message to {} devices.", response.getFailureCount());
-                // Optional: Fehleranalyse für einzelne Tokens
-                response.getResponses().forEach(r -> {
-                   if (!r.isSuccessful()) logger.error("Failure: {}", r.getException().getMessage());
-                });
-            }
-        } catch (FirebaseMessagingException e) {
-            logger.error("Error sending FCM message via HTTP v1", e);
-        }
+        sendInBlocks(tokens, () -> MulticastMessage.builder().putAllData(Map.of(
+                "type", "NEW_FRIEND_PHOTO",
+                "photoId", photo.getId().toString(),
+                "storageUrl", photo.getStorageUrl(),
+                "uploaderUsername", photo.getUploader().getUsername())));
     }
 
     /**
@@ -77,21 +57,25 @@ public class FcmService {
                 .putHeader("apns-priority", "10") // 10 = Sofort / High
                 .build();
 
-        MulticastMessage message = MulticastMessage.builder()
-                .putAllData(Map.of(
-                        "type", "REQUEST_LOCATION",
-                        "requesterId", requesterId.toString()
-                ))
-                .setAndroidConfig(androidConfig) // Hinzufügen
-                .setApnsConfig(apnsConfig)       // Hinzufügen
-                .addAllTokens(friendTokens)
-                .build();
+        sendInBlocks(friendTokens, () -> MulticastMessage.builder()
+                .putAllData(Map.of("type", "REQUEST_LOCATION", "requesterId", requesterId.toString()))
+                .setAndroidConfig(androidConfig)
+                .setApnsConfig(apnsConfig));
+    }
 
+    /** Firebase nimmt höchstens 500 Empfänger pro Nachricht an. */
+    private static void sendInBlocks(List<String> tokens, Supplier<MulticastMessage.Builder> message) {
+        for (int i = 0; i < tokens.size(); i += MAX_TOKENS) {
+            send(message.get().addAllTokens(tokens.subList(i, Math.min(i + MAX_TOKENS, tokens.size()))).build());
+        }
+    }
+
+    private static void send(MulticastMessage message) {
         try {
             BatchResponse response = FirebaseMessaging.getInstance().sendEachForMulticast(message);
-            logger.info("Standortanfrage mit HOHEM PRIO an {} Geräte gesendet.", response.getSuccessCount());
+            logger.info("Push sent to {} devices, {} failed.", response.getSuccessCount(), response.getFailureCount());
         } catch (FirebaseMessagingException e) {
-            logger.error("Fehler beim Senden der Standortanfrage", e);
+            logger.error("Error sending push", e);
         }
     }
 

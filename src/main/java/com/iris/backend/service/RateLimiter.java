@@ -17,6 +17,10 @@ public class RateLimiter {
 
     private final Map<String, Window> windows = new ConcurrentHashMap<>();
 
+    long now() {
+        return System.currentTimeMillis();
+    }
+
     /** Wirft 429, wenn key mehr als maxPerMinute Mal pro Minute vorkommt. */
     public void check(String key, int maxPerMinute) {
         if (!tryAcquire(key, maxPerMinute)) {
@@ -25,7 +29,7 @@ public class RateLimiter {
     }
 
     public boolean tryAcquire(String key, int maxPerMinute) {
-        long now = System.currentTimeMillis();
+        long now = now();
         if (windows.size() > 10_000) {
             windows.values().removeIf(w -> now - w.start() >= WINDOW_MILLIS);
         }

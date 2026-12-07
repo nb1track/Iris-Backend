@@ -15,6 +15,7 @@ import jakarta.validation.Valid;
 import jakarta.validation.Validator;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
@@ -140,7 +141,11 @@ public class CustomPlaceController {
 
         // Die user_id im Body (challenges.md) ist nicht nötig,
         // da wir den User sicher aus dem Token bekommen.
-        challengeService.joinChallenge(request, currentUser);
+        try {
+            challengeService.joinChallenge(request, currentUser);
+        } catch (DataIntegrityViolationException e) {
+            // Doppelt getippt: der andere Request war schneller, man ist dabei
+        }
         return ResponseEntity.ok().build();
     }
 
