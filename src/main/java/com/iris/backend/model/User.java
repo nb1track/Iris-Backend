@@ -40,7 +40,7 @@ public class User implements UserDetails {
     private String phoneNumber;
     // -------------------
 
-    @Column(nullable = false, unique = true)
+    @Column(unique = true) // fehlt, wenn man sich nur mit Telefonnummer anmeldet
     private String email;
 
     @Column(name = "profile_image_url")

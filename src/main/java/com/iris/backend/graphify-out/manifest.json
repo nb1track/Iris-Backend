@@ -1,0 +1,266 @@
+{
+  "/home/miniserver/development/dashboard/transcribe.py": {
+    "mtime": 1792946486.4660244,
+    "hash": "3e4d8de59329c09a7a55bfbf61ea902a"
+  },
+  "/home/miniserver/development/dashboard/server.js": {
+    "mtime": 1796294686.9539948,
+    "hash": "122cd27000502eff8d2408d89d3df3c6"
+  },
+  "/home/miniserver/development/dashboard/public/sw.js": {
+    "mtime": 1778329325.7067266,
+    "hash": "6f9661612ffd1a38829e777adfcbeaee"
+  },
+  "/home/miniserver/development/dashboard/latexConverter/files/server.js": {
+    "mtime": 1778257479.4122918,
+    "hash": "2d9119ee166ac0c3d06521479f0e2309"
+  },
+  "/home/miniserver/development/dashboard/podcastCompressor/server.js": {
+    "mtime": 1778257549.7595842,
+    "hash": "f9dd13633c290a96c9503de282ead9e2"
+  },
+  "/home/miniserver/development/dashboard/arxivisual/routes.js": {
+    "mtime": 1796308217.2612946,
+    "hash": "c9e9370c661848ab737c4a2daf73ea88"
+  },
+  "/home/miniserver/development/dashboard/arxivisual/docker/narration.py": {
+    "mtime": 1796299068.0400221,
+    "hash": "d2c5ca7fd2cff681ca8161a208f9f1a8"
+  },
+  "/home/miniserver/development/dashboard/arxivisual/data/pdf-492b57aa4c47/v0.py": {
+    "mtime": 1796305828.2945597,
+    "hash": "7fb03838dbb175c20815bf2c61a7cf25"
+  },
+  "/home/miniserver/development/dashboard/arxivisual/data/pdf-492b57aa4c47/v1.py": {
+    "mtime": 1796306261.3780315,
+    "hash": "3cb0a87c2f169edba27d7bc2e18bc37d"
+  },
+  "/home/miniserver/development/dashboard/arxivisual/data/1706.03762/v0.py": {
+    "mtime": 1796296010.7900782,
+    "hash": "c4fa81ecff003d4117b079dc2ab90e5d"
+  },
+  "/home/miniserver/development/dashboard/arxivisual/data/1706.03762/v1.py": {
+    "mtime": 1796296407.3028824,
+    "hash": "a3d3d40fba627b70f8a3ab40ef1af1fc"
+  },
+  "/home/miniserver/development/dashboard/arxivisual/data/1706.03762/v2.py": {
+    "mtime": 1796296938.3565555,
+    "hash": "62b3c938aca29c2f9a4fc87a48206c35"
+  },
+  "/home/miniserver/development/dashboard/arxivisual/data/pdf-e3d34830dae1/v0.py": {
+    "mtime": 1796300326.154739,
+    "hash": "bb4398087b8dd441cf48363b0c122159"
+  },
+  "/home/miniserver/development/dashboard/arxivisual/data/pdf-e3d34830dae1/v1.py": {
+    "mtime": 1796300782.1570435,
+    "hash": "16849688b72bcb11144895ab7224feaa"
+  },
+  "/home/miniserver/development/dashboard/arxivisual/data/pdf-e3d34830dae1/v2.py": {
+    "mtime": 1796301153.1884947,
+    "hash": "2c9e87e8219a0335e856e97d63b4dee3"
+  },
+  "/home/miniserver/development/dashboard/latexStudy/files/server.js": {
+    "mtime": 1778257434.6521084,
+    "hash": "d9fbe2281ac54614470b4765ebfabdd5"
+  },
+  "/home/miniserver/development/dashboard/latexStudy/netlify/functions/summarize.js": {
+    "mtime": 1778257434.7536762,
+    "hash": "fec3cf6873c80e4febcc6eed1724599f"
+  },
+  "/home/miniserver/development/dashboard/latexStudy/netlify/functions/latex-only.js": {
+    "mtime": 1778257434.753147,
+    "hash": "fa39ced83a853c32a65f1f39a529445b"
+  },
+  "/home/miniserver/development/dashboard/latexStudy/netlify/functions/compile-pdf.js": {
+    "mtime": 1778257434.752468,
+    "hash": "fae1dfb22857afc6887efa0aff021bce"
+  },
+  "/home/miniserver/development/dashboard/latexStudy/netlify/functions/_shared.js": {
+    "mtime": 1778257434.7516243,
+    "hash": "0844e337c240779831f890d9248abad1"
+  },
+  "/home/miniserver/development/dashboard/README.md": {
+    "mtime": 1778258642.567111,
+    "hash": "a752a795476bde47e9e79376ac89744b"
+  },
+  "/home/miniserver/development/dashboard/login.html": {
+    "mtime": 1778330050.885645,
+    "hash": "de142b2a3f9cd2dc7537d52d900dd263"
+  },
+  "/home/miniserver/development/dashboard/index.html": {
+    "mtime": 1778257317.635779,
+    "hash": "d41d8cd98f00b204e9800998ecf8427e"
+  },
+  "/home/miniserver/development/dashboard/CLAUDE.md": {
+    "mtime": 1778404665.599621,
+    "hash": "da79aa9343cd2b362206f03762160abc"
+  },
+  "/home/miniserver/development/dashboard/public/index.html": {
+    "mtime": 1796294686.954563,
+    "hash": "29f0167a3024b59a4295ab6d3c4b9364"
+  },
+  "/home/miniserver/development/dashboard/latexConverter/README.md": {
+    "mtime": 1778257479.5323355,
+    "hash": "b0aaa8913eee6cb3954832bcd89adfc4"
+  },
+  "/home/miniserver/development/dashboard/latexConverter/files/index.html": {
+    "mtime": 1778257479.2942226,
+    "hash": "57c6d49c7424bc69bfbf860deb0121cd"
+  },
+  "/home/miniserver/development/dashboard/podcastCompressor/README.md": {
+    "mtime": 1778257549.7059805,
+    "hash": "98828a56f1e5517012c51a8f941753cf"
+  },
+  "/home/miniserver/development/dashboard/podcastCompressor/index.html": {
+    "mtime": 1778365901.1143143,
+    "hash": "ad6697d9e94382167a328e5d5c80ff63"
+  },
+  "/home/miniserver/development/dashboard/arxivisual/analyze.md": {
+    "mtime": 1796307639.2749908,
+    "hash": "4692f202fe2c1057f4a45390771f77a2"
+  },
+  "/home/miniserver/development/dashboard/arxivisual/generate.md": {
+    "mtime": 1796307643.64802,
+    "hash": "01c8f5ad2fd3ae568dded814e7519098"
+  },
+  "/home/miniserver/development/dashboard/latexStudy/README.md": {
+    "mtime": 1778257435.3928444,
+    "hash": "beb077d215737cf83cb0dd480208c464"
+  },
+  "/home/miniserver/development/dashboard/latexStudy/public/index.html": {
+    "mtime": 1778257434.932573,
+    "hash": "445759e09b2e07924597534b257b07a1"
+  },
+  "/home/miniserver/development/dashboard/latexStudy/files/index.html": {
+    "mtime": 1778257434.1072464,
+    "hash": "b424e4995fc3b8c3f2ceb85796deb955"
+  },
+  "/home/miniserver/development/dashboard/apps/smarthome/index.html": {
+    "mtime": 1778357576.2296264,
+    "hash": "063a1d059ddf384e95d9424a33c2482e"
+  },
+  "/home/miniserver/development/dashboard/apps/focus-timer/index.html": {
+    "mtime": 1780403637.1892822,
+    "hash": "bd03b51e9a89da6fdd828f168fb97901"
+  },
+  "/home/miniserver/development/dashboard/apps/focus-timer/overlay.html": {
+    "mtime": 1780123492.7188137,
+    "hash": "777f988a33e93eedc026cb8e21e1d6ee"
+  },
+  "/home/miniserver/development/dashboard/apps/latexConverter/index.html": {
+    "mtime": 1778748811.628805,
+    "hash": "c5d61d82a2eef124370f118e125aa8ab"
+  },
+  "/home/miniserver/development/dashboard/apps/podcastCompressor/index.html": {
+    "mtime": 1779463985.130036,
+    "hash": "328590c991c2477cfb43761dd8c80902"
+  },
+  "/home/miniserver/development/dashboard/apps/voiceAssistant/index.html": {
+    "mtime": 1778769430.562164,
+    "hash": "9097971360bf9483a148b7b37f893644"
+  },
+  "/home/miniserver/development/dashboard/apps/stremio/index.html": {
+    "mtime": 1778603258.3816953,
+    "hash": "f79aba8269c5f1adba8b111795b14bb5"
+  },
+  "/home/miniserver/development/dashboard/apps/lernplan/index.html": {
+    "mtime": 1796217280.8064437,
+    "hash": "d256a15e1ececdf19555e595a294a69c"
+  },
+  "/home/miniserver/development/dashboard/apps/arxivisual/index.html": {
+    "mtime": 1796308217.261676,
+    "hash": "39c9c8feaee995f12722ec73304eb495"
+  },
+  "/home/miniserver/development/dashboard/apps/shabFirmensuche/index.html": {
+    "mtime": 1782069723.8009346,
+    "hash": "edda8e5648ee23d2b9478dfec43feff8"
+  },
+  "/home/miniserver/development/dashboard/apps/smarthomeZentrale/index.html": {
+    "mtime": 1782067359.4179707,
+    "hash": "9559c5fee4345f215942b33e41db2bb6"
+  },
+  "/home/miniserver/development/dashboard/apps/admin/index.html": {
+    "mtime": 1796294686.9560964,
+    "hash": "cfc2879f4ff73c15b233d62e6b8f4b35"
+  },
+  "/home/miniserver/development/dashboard/apps/petMeds/index.html": {
+    "mtime": 1778446696.578867,
+    "hash": "bd38118fb84c50b6c0455ba55f4ed8e1"
+  },
+  "/home/miniserver/development/dashboard/apps/latexStudy/index.html": {
+    "mtime": 1792593579.215015,
+    "hash": "b7e83737cea7f7a418bd7b8977375abc"
+  },
+  "/home/miniserver/development/dashboard/apps/examTrainer/index.html": {
+    "mtime": 1780147092.2644978,
+    "hash": "2b366eedaf510ae4f7b61343b900029c"
+  },
+  "/home/miniserver/development/dashboard/apps/server-monitor/index.html": {
+    "mtime": 1778405221.666856,
+    "hash": "135194344b9e93157280fef05c741c55"
+  },
+  "/home/miniserver/development/dashboard/apps/transcriber/index.html": {
+    "mtime": 1792946493.7969427,
+    "hash": "86998fc7af7394f575c59dc3ef14b4f4"
+  },
+  "/home/miniserver/development/dashboard/apps/vault/index.html": {
+    "mtime": 1778400005.7409782,
+    "hash": "ca04569ec17394463df5cbaf121a1f7e"
+  },
+  "/home/miniserver/development/dashboard/apps/kodi/index.html": {
+    "mtime": 1778596780.0807862,
+    "hash": "161f56be8f45a86c07664af4bf5c7f83"
+  },
+  "/home/miniserver/development/dashboard/arxivisual/data/pdf-492b57aa4c47/original.pdf": {
+    "mtime": 1796303606.223845,
+    "hash": "0b66eaaa8afbf739c54e28c317fc66ac"
+  },
+  "/home/miniserver/development/dashboard/arxivisual/data/pdf-e3d34830dae1/original.pdf": {
+    "mtime": 1796299527.7156138,
+    "hash": "d68af8f65ce937fa15c70445dd0f3612"
+  },
+  "/home/miniserver/development/dashboard/public/icons/icon-192x192.png": {
+    "mtime": 1778329547.9416203,
+    "hash": "bb7b8133142f45eb0d26b78170d20a79"
+  },
+  "/home/miniserver/development/dashboard/public/icons/icon-512x512.png": {
+    "mtime": 1778329548.0226207,
+    "hash": "36333d896ffed953ad6df8a247270829"
+  },
+  "/home/miniserver/development/dashboard/public/icons/apple-touch-icon.png": {
+    "mtime": 1778329547.9186733,
+    "hash": "918b49b9859ea0e41f92edcfb278b0d2"
+  },
+  "/home/miniserver/development/dashboard/arxivisual/data/pdf-492b57aa4c47/v1.mp4": {
+    "mtime": 1796306261.3767736,
+    "hash": "139d28256a076b4ccf5cafbf834fba9f"
+  },
+  "/home/miniserver/development/dashboard/arxivisual/data/pdf-492b57aa4c47/v0.mp4": {
+    "mtime": 1796305828.2930448,
+    "hash": "59028926049fad0f80454bb21985d339"
+  },
+  "/home/miniserver/development/dashboard/arxivisual/data/1706.03762/v1.mp4": {
+    "mtime": 1796299301.3631318,
+    "hash": "9b48aba44b64f235669de09f60300e6b"
+  },
+  "/home/miniserver/development/dashboard/arxivisual/data/1706.03762/v2.mp4": {
+    "mtime": 1796299405.855814,
+    "hash": "55cebd018cc812f79b97d4d2fe4b2257"
+  },
+  "/home/miniserver/development/dashboard/arxivisual/data/1706.03762/v0.mp4": {
+    "mtime": 1796299227.6616533,
+    "hash": "bb53c92356005cf550eb2ff4b8645853"
+  },
+  "/home/miniserver/development/dashboard/arxivisual/data/pdf-e3d34830dae1/v1.mp4": {
+    "mtime": 1796300782.1558945,
+    "hash": "c71df8a4d7867568ca33daba9b328041"
+  },
+  "/home/miniserver/development/dashboard/arxivisual/data/pdf-e3d34830dae1/v2.mp4": {
+    "mtime": 1796301153.1872835,
+    "hash": "79b05502693036c4197dd14c4389d31a"
+  },
+  "/home/miniserver/development/dashboard/arxivisual/data/pdf-e3d34830dae1/v0.mp4": {
+    "mtime": 1796300326.153529,
+    "hash": "3aa55aa2c32c7f4154c064c42e1020f1"
+  }
+}

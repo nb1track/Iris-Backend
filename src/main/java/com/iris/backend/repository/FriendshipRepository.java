@@ -2,7 +2,6 @@ package com.iris.backend.repository;
 
 import com.iris.backend.model.Friendship;
 import com.iris.backend.model.User;
-import com.iris.backend.model.enums.FriendshipStatus;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
@@ -18,11 +17,6 @@ import java.util.UUID;
 
 @Repository
 public interface FriendshipRepository extends JpaRepository<Friendship, UUID> {
-
-    List<Friendship> findByUserOneAndStatusOrUserTwoAndStatus(User userOne, FriendshipStatus statusOne, User userTwo, FriendshipStatus statusTwo);
-
-    // Findet alle Freundschafts-Beziehungen für einen bestimmten User
-    List<Friendship> findByUserOneOrUserTwo(User userOne, User userTwo);
 
     /** Alle Freunde in einer Abfrage; die, mit denen man am meisten zu tun hat, zuerst. */
     @Query("""
@@ -62,15 +56,6 @@ public interface FriendshipRepository extends JpaRepository<Friendship, UUID> {
         WHERE (f.userOne.id = :a AND f.userTwo.id = :b) OR (f.userOne.id = :b AND f.userTwo.id = :a)
     """)
     Optional<Friendship> findBetween(@Param("a") UUID a, @Param("b") UUID b);
-
-    // Nur bestätigte Freundschaften
-    @Query("""
-        SELECT f FROM Friendship f 
-        WHERE ((f.userOne = :userA AND f.userTwo = :userB) 
-           OR (f.userOne = :userB AND f.userTwo = :userA))
-          AND f.status = 'ACCEPTED'
-    """)
-    Optional<Friendship> findFriendshipBetweenUsers(@Param("userA") User userA, @Param("userB") User userB);
 
     @Modifying
     @Query("UPDATE Friendship f SET f.interactionScore = f.interactionScore + 1, f.lastInteractedAt = :now WHERE f.id = :id")

@@ -159,12 +159,18 @@ public class CustomPlaceService {
     @Transactional
     public void deleteCustomPlace(UUID placeId, User currentUser) {
         CustomPlace place = spotAccessService.requireOwner(placeId, currentUser);
+        deleteRows(placeId);
+        gcsStorageService.deleteFile(photosBucketName, place.getCoverImageUrl());
+    }
+
+    /** Nur die Datenbank, ohne Prüfung und ohne Cover-Datei. */
+    @Transactional
+    public void deleteRows(UUID placeId) {
         challengeService.deleteAllOfPlace(placeId);
         customPlaceAccessRepository.deleteByPlace(placeId);
         photoRepository.detachFromCustomPlace(placeId);
-        customPlaceRepository.delete(place);
+        customPlaceRepository.deleteById(placeId);
         customPlaceRepository.flush();
-        gcsStorageService.deleteFile(photosBucketName, place.getCoverImageUrl());
     }
 
     private static void setAccess(CustomPlace place, PlaceAccessType type, String accessKey) {

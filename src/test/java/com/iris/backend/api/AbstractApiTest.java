@@ -87,13 +87,14 @@ abstract class AbstractApiTest {
     @Autowired ChallengeParticipantRepository participants;
     @MockBean GcsStorageService gcs;
     @MockBean FcmService fcm;
+    @MockBean com.iris.backend.service.FirebaseAuthService firebase;
     @SpyBean GoogleApiService googleApi;
 
     User anna, ben, cleo;
 
     @BeforeEach
     void setUp() throws Exception {
-        jdbc.execute("TRUNCATE google_area_fetches, users, user_blocks, custom_place_access, custom_places, google_places, photos, photo_likes, friendships, "
+        jdbc.execute("TRUNCATE blocked_numbers, google_area_fetches, users, user_blocks, custom_place_access, custom_places, google_places, photos, photo_likes, friendships, "
                 + "challenge_definitions, custom_place_challenges, challenge_participants, challenge_completions CASCADE");
         anna = newUser("anna");
         ben = newUser("ben");

@@ -1,351 +1,213 @@
 package com.iris.backend.service;
 
+import com.google.firebase.auth.FirebaseToken;
 import com.iris.backend.dto.*;
-import com.iris.backend.model.Friendship;
-import com.iris.backend.model.Photo;
 import com.iris.backend.model.User;
-import com.iris.backend.model.enums.FriendshipStatus;
 import com.iris.backend.repository.BlockedNumberRepository;
 import com.iris.backend.repository.FriendshipRepository;
 import com.iris.backend.repository.PhotoRepository;
 import com.iris.backend.repository.UserRepository;
-import com.google.firebase.auth.FirebaseToken;
 import org.locationtech.jts.geom.Coordinate;
 import org.locationtech.jts.geom.GeometryFactory;
 import org.locationtech.jts.geom.Point;
 import org.locationtech.jts.geom.PrecisionModel;
-import org.springframework.beans.factory.annotation.Value;
-import org.springframework.data.domain.Page;
-import org.springframework.data.domain.Pageable;
-import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.web.multipart.MultipartFile;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.http.HttpStatus;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
+import org.springframework.web.server.ResponseStatusException;
 
-import java.io.IOException;
-import java.time.Duration;
 import java.time.OffsetDateTime;
 import java.util.Base64;
 import java.util.List;
-import java.util.Set;
-import java.util.UUID;
 import java.util.concurrent.TimeUnit;
-import java.util.stream.Collectors;
 
 @Service
 public class UserService {
+
+    private static final Logger logger = LoggerFactory.getLogger(UserService.class);
+    private static final int MAX_PAGE_SIZE = 50;
 
     private final UserRepository userRepository;
     private final PhotoRepository photoRepository;
     private final FriendshipRepository friendshipRepository;
     private final BlockedNumberRepository blockedNumberRepository;
     private final GcsStorageService gcsStorageService;
+    private final TransactionTemplate tx;
     private final GeometryFactory geometryFactory = new GeometryFactory(new PrecisionModel(), 4326);
-    private static final Logger logger = LoggerFactory.getLogger(UserService.class); // NEU
     private final String photosBucketName;
     private final String profileImagesBucketName;
 
-    public UserService(
-            UserRepository userRepository,
-            PhotoRepository photoRepository,
-            FriendshipRepository friendshipRepository,
-            BlockedNumberRepository blockedNumberRepository,
-            GcsStorageService gcsStorageService,
-            @Value("${gcs.bucket.photos.name}") String photosBucketName,
-            @Value("${gcs.bucket.profile-images.name}") String profileImagesBucketName
-    ) {
+    public UserService(UserRepository userRepository,
+                       PhotoRepository photoRepository,
+                       FriendshipRepository friendshipRepository,
+                       BlockedNumberRepository blockedNumberRepository,
+                       GcsStorageService gcsStorageService,
+                       TransactionTemplate tx,
+                       @Value("${gcs.bucket.photos.name}") String photosBucketName,
+                       @Value("${gcs.bucket.profile-images.name}") String profileImagesBucketName) {
         this.userRepository = userRepository;
         this.photoRepository = photoRepository;
         this.friendshipRepository = friendshipRepository;
         this.blockedNumberRepository = blockedNumberRepository;
         this.gcsStorageService = gcsStorageService;
+        this.tx = tx;
         this.photosBucketName = photosBucketName;
         this.profileImagesBucketName = profileImagesBucketName;
     }
 
-    @Transactional
-    public void updateUserLocation(UUID userId, LocationUpdateRequestDTO locationUpdate) {
-        User user = userRepository.findById(userId)
-                .orElseThrow(() -> new RuntimeException("User not found with ID: " + userId));
+    // --- Registrieren ---
 
-        Point newLocation = geometryFactory.createPoint(new Coordinate(locationUpdate.longitude(), locationUpdate.latitude()));
-
-        user.setLastLocation(newLocation);
-        user.setLastLocationUpdatedAt(OffsetDateTime.now());
-        userRepository.save(user);
+    public boolean checkAllowed(String phoneNumber) {
+        return phoneNumber != null && !phoneNumber.isBlank() && !blockedNumberRepository.existsByPhoneNumber(phoneNumber);
     }
 
-    @Transactional(readOnly = true)
-    public UserDataExportDTO exportUserData(UUID userId) {
-        User user = userRepository.findById(userId)
-                .orElseThrow(() -> new RuntimeException("User not found"));
-
-        List<Photo> photos = photoRepository.findAllByUploader(user);
-        List<ExportedPhotoDTO> photoDTOs = photos.stream()
-                .map(p -> new ExportedPhotoDTO(
-                        p.getId(),
-                        p.getStorageUrl(),
-                        p.getVisibility(),
-                        p.getUploadedAt(),
-                        p.getLocation().getY(),
-                        p.getLocation().getX()
-                ))
-                .collect(Collectors.toList());
-
-        List<Friendship> friendships = friendshipRepository
-                .findByUserOneAndStatusOrUserTwoAndStatus(user, FriendshipStatus.ACCEPTED, user, FriendshipStatus.ACCEPTED);
-        List<ExportedFriendshipDTO> friendDTOs = friendships.stream()
-                .map(f -> {
-                    User friend = f.getUserOne().getId().equals(userId) ? f.getUserTwo() : f.getUserOne();
-                    return new ExportedFriendshipDTO(friend.getId(), friend.getUsername());
-                })
-                .collect(Collectors.toList());
-
-        return new UserDataExportDTO(
-                user.getId(),
-                user.getUsername(),
-                user.getEmail(),
-                photoDTOs,
-                friendDTOs
-        );
-    }
-
-    @Transactional
-    public void deleteUserAccount(UUID userId) {
-        User user = userRepository.findById(userId)
-                .orElseThrow(() -> new RuntimeException("User not found"));
-
-        List<Photo> photosToDelete = photoRepository.findAllByUploader(user);
-        for (Photo photo : photosToDelete) {
-            // KORRIGIERT: Bucket-Name wird jetzt mitgegeben
-            gcsStorageService.deleteFile(photosBucketName, photo.getStorageUrl());
+    // Bewusst ohne @Transactional, damit sich der Konflikt bei gleichzeitigen Registrierungen abfangen lässt.
+    public UserDTO register(FirebaseToken token, SignUpRequestDTO request) {
+        // Nur die von Firebase per SMS bestätigte Nummer zählt, sonst liesse sich die Sperrliste umgehen
+        if (!(token.getClaims().get("phone_number") instanceof String phoneNumber) || phoneNumber.isBlank()) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Phone number is not verified.");
         }
+        if (!checkAllowed(phoneNumber)) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "This phone number is blocked.");
+        }
+        if (userRepository.findByFirebaseUid(token.getUid()).isPresent()) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "User already exists.");
+        }
+        requireFreeUsername(request.username());
 
-        // NEU: Auch das Profilbild aus GCS löschen
-        if (user.getProfileImageUrl() != null && !user.getProfileImageUrl().isBlank()) {
+        User user = new User();
+        user.setFirebaseUid(token.getUid());
+        user.setEmail(token.getEmail());
+        user.setPhoneNumber(phoneNumber);
+        user.setUsername(request.username());
+        user.setFirstname(request.firstname().strip());
+        user.setLastname(request.lastname().strip());
+        user.setProfileImageUrl(uploadSignUpImage(request.base64Image()));
+        try {
+            return getUserProfile(userRepository.saveAndFlush(user));
+        } catch (DataIntegrityViolationException e) {
             gcsStorageService.deleteFile(profileImagesBucketName, user.getProfileImageUrl());
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "Username or email is already taken.");
         }
-        userRepository.delete(user);
     }
 
-    @Transactional // Wichtig für Datenbank-Konsistenz
-    public User registerNewUser(FirebaseToken decodedToken, SignUpRequestDTO signUpRequest) {
-        if (userRepository.findByFirebaseUid(decodedToken.getUid()).isPresent()) {
-            logger.warn("Attempted to register an already existing user with UID: {}", decodedToken.getUid());
-            throw new IllegalStateException("User already exists in our database.");
+    /** An einem kaputten Bild soll die Registrierung nicht scheitern. */
+    private String uploadSignUpImage(String base64) {
+        if (base64 == null || base64.isBlank()) {
+            return null;
         }
+        try {
+            // Allenfalls mit Vorspann wie "data:image/png;base64,"
+            return gcsStorageService.uploadProfileImage(Base64.getDecoder().decode(base64.substring(base64.indexOf(',') + 1)));
+        } catch (IllegalArgumentException | ResponseStatusException e) {
+            logger.warn("Ignoring invalid profile image on signup: {}", e.getMessage());
+            return null;
+        }
+    }
 
-        User newUser = new User();
-        newUser.setFirebaseUid(decodedToken.getUid());
-        newUser.setEmail(decodedToken.getEmail());
+    // --- Profil ---
 
-        // Mapping der neuen Felder aus dem DTO
-        newUser.setUsername(signUpRequest.username());
-        newUser.setFirstname(signUpRequest.firstname());
-        newUser.setLastname(signUpRequest.lastname());
-        newUser.setPhoneNumber(signUpRequest.phoneNumber());
+    public UserDTO getUserProfile(User user) {
+        return new UserDTO(user.getId(), user.getUsername(), signProfileImage(user));
+    }
 
-        // Profilbild Verarbeitung
-        if (signUpRequest.base64Image() != null && !signUpRequest.base64Image().isBlank()) {
-            try {
-                // Bereinigen des Base64 Strings falls Header vorhanden sind (data:image/png;base64,...)
-                String cleanBase64 = signUpRequest.base64Image();
-                if (cleanBase64.contains(",")) {
-                    cleanBase64 = cleanBase64.split(",")[1];
-                }
+    public MyProfileDTO getMyProfile(User user) {
+        return new MyProfileDTO(user.getId(), user.getUsername(), user.getFirstname(), user.getLastname(), signProfileImage(user));
+    }
 
-                byte[] imageBytes = Base64.getDecoder().decode(cleanBase64);
-
-                // Upload in GCS
-                String imageUrl = gcsStorageService.uploadProfileImage(decodedToken.getUid(), imageBytes);
-                newUser.setProfileImageUrl(imageUrl);
-
-            } catch (IllegalArgumentException e) {
-                logger.error("Invalid base64 image provided for user {}", signUpRequest.username(), e);
-                // Wir werfen hier keinen Fehler, damit die Registrierung nicht fehlschlägt,
-                // nur weil das Bild kaputt ist. Der User hat dann einfach kein Bild.
+    public MyProfileDTO updateProfile(User currentUser, UpdateProfileRequestDTO request) {
+        User user = userRepository.findById(currentUser.getId()).orElseThrow();
+        if (request.username() != null) {
+            // Nur Gross-/Kleinschreibung ändern ist immer erlaubt
+            if (!request.username().equalsIgnoreCase(user.getUsername())) {
+                requireFreeUsername(request.username());
             }
+            user.setUsername(request.username());
         }
-
-        logger.info("--> Attempting to save new user '{}' with UID {}", signUpRequest.username(), decodedToken.getUid());
-        User savedUser = userRepository.save(newUser);
-        logger.info("<-- Successfully saved new user with database ID {}", savedUser.getId());
-        return savedUser;
+        if (request.firstname() != null) user.setFirstname(request.firstname().strip());
+        if (request.lastname() != null) user.setLastname(request.lastname().strip());
+        try {
+            return getMyProfile(userRepository.saveAndFlush(user));
+        } catch (DataIntegrityViolationException e) {
+            throw usernameTaken();
+        }
     }
 
-    /**
-     * Finds nearby users who are not already friends, have no pending requests,
-     * and have an up-to-date location. The returned DTO includes a signed URL
-     * for the profile picture.
-     *
-     * @param latitude       The latitude of the central point.
-     * @param longitude      The longitude of the central point.
-     * @param radiusInMeters The search radius in meters.
-     * @param currentUser    The user performing the search, to exclude them and their existing relations.
-     * @return A list of UserDTOs, each containing the user's ID, username, and a temporary URL for their profile image.
-     */
-    @Transactional(readOnly = true)
-    public List<UserDTO> getNearbyUsers(double latitude, double longitude, double radiusInMeters, User currentUser) {
-        // 1. Hole alle Benutzer im Radius, außer dem aktuellen User
-        List<User> usersInRadius = userRepository.findNearbyUsersByLocation(
-                latitude,
-                longitude,
-                radiusInMeters,
-                currentUser.getId() // KORRIGIERT: Ruft die neue, sichere Repository-Methode auf
-        );
-
-        // 2. Hole alle IDs von Benutzern, mit denen bereits eine Beziehung besteht (Freunde oder offen)
-        Set<UUID> existingRelationsIds = friendshipRepository.findByUserOneOrUserTwo(currentUser, currentUser)
-                .stream()
-                .map(friendship -> friendship.getUserOne().getId().equals(currentUser.getId())
-                        ? friendship.getUserTwo().getId()
-                        : friendship.getUserOne().getId())
-                .collect(Collectors.toSet());
-
-        // 3. Filtere die Liste nach den gewünschten Kriterien
-        List<User> filteredUsers = usersInRadius.stream()
-                .filter(user -> {
-                    // Bedingung A: Standort darf nicht veraltet sein (null-check + Zeit)
-                    boolean isLocationRecent = user.getLastLocationUpdatedAt() != null &&
-                            Duration.between(user.getLastLocationUpdatedAt(), OffsetDateTime.now()).toMinutes() <= 5;
-
-                    // Bedingung B: Es darf keine bestehende Beziehung geben
-                    boolean noExistingRelation = !existingRelationsIds.contains(user.getId());
-
-                    return isLocationRecent && noExistingRelation;
-                })
-                .collect(Collectors.toList());
-
-        // 4. Wandle das Ergebnis in DTOs um, inklusive der signierten Profilbild-URL
-        return filteredUsers.stream()
-                .map(user -> {
-                    // KORRIGIERT: Nutzt die neue, flexible generateSignedUrl-Methode
-                    String signedProfileUrl = null;
-                    String objectName = user.getProfileImageUrl();
-
-                    if (objectName != null && !objectName.isBlank()) {
-                        // Generiere die temporäre, sichere URL für 15 Minuten
-                        signedProfileUrl = gcsStorageService.generateSignedUrl(profileImagesBucketName, objectName, 15, TimeUnit.MINUTES);
-                    }
-
-                    // Erstelle das DTO mit der ID, dem Namen und der (eventuell null) URL
-                    return new UserDTO(
-                            user.getId(),
-                            user.getUsername(),
-                            signedProfileUrl
-                    );
-                })
-                .collect(Collectors.toList());
-    }
-
-    /**
-     * Converts a User entity into a UserDTO for profile display.
-     * It generates a fresh signed URL for the user's profile picture.
-     *
-     * @param currentUser The User entity to be converted.
-     * @return A UserDTO containing public-facing profile information.
-     */
-    public UserDTO getUserProfile(User currentUser) {
-        String signedProfileUrl = null;
-        String objectName = currentUser.getProfileImageUrl();
-
-        // Prüfe, ob der User überhaupt ein Profilbild hat
-        if (objectName != null && !objectName.isBlank()) {
-            // Generiere eine neue, temporär gültige URL
-            signedProfileUrl = gcsStorageService.generateSignedUrl(
-                    this.profileImagesBucketName, // Der korrekte Bucket-Name
-                    objectName,                   // Der in der DB gespeicherte Dateiname
-                    15,                           // Gültigkeitsdauer
-                    TimeUnit.MINUTES              // Zeiteinheit
-            );
-        }
-
-        // Erstelle und gib das DTO zurück
-        return new UserDTO(
-                currentUser.getId(),
-                currentUser.getUsername(),
-                signedProfileUrl // Entweder die URL oder null
-        );
+    /** Erst das neue Bild hochladen, dann das alte löschen. */
+    public UserDTO updateProfileImage(User user, byte[] image) {
+        String oldName = user.getProfileImageUrl();
+        String newName = gcsStorageService.uploadProfileImage(image);
+        tx.executeWithoutResult(status -> userRepository.setProfileImage(user.getId(), newName));
+        gcsStorageService.deleteFile(profileImagesBucketName, oldName);
+        user.setProfileImageUrl(newName);
+        return getUserProfile(user);
     }
 
     @Transactional
     public void updateFcmToken(User user, String token) {
-        // Optional: Prüfen, ob der Token sich geändert hat, um unnötige Schreibvorgänge zu vermeiden
-        if (token != null && !token.equals(user.getFcmToken())) {
-            user.setFcmToken(token);
-            userRepository.save(user);
-        }
+        // Meldet sich auf demselben Handy jemand anderes an, soll der Vorgänger dort keine Pushs mehr bekommen
+        userRepository.removeFcmTokenFromOthers(user.getId(), token);
+        userRepository.setFcmToken(user.getId(), token);
     }
 
-    /**
-     * Führt eine paginierte Suche nach Benutzern durch.
-     *
-     * @param query       Der Suchbegriff.
-     * @param currentUser Der eingeloggte Benutzer, der die Suche durchführt.
-     * @param pageable    Paginierungsinformationen.
-     * @return Eine Seite (Page) von UserDTOs.
-     */
     @Transactional(readOnly = true)
-    public Page<UserDTO> searchUsers(String query, User currentUser, Pageable pageable) {
-        // 1. Rufe die neue Repository-Methode auf
-        Page<User> userPage = userRepository.searchUsers(query, currentUser.getId(), pageable);
-
-        // 2. Wandle jede Seite von User-Objekten in UserDTOs um
-        // Die .map()-Funktion von Page macht das sehr elegant
-        return userPage.map(this::getUserProfile); // Wir können hier die existierende Methode wiederverwenden!
+    public UserDataExportDTO exportUserData(User user) {
+        Point location = user.getLastLocation();
+        return new UserDataExportDTO(
+                user.getId(), user.getUsername(), user.getFirstname(), user.getLastname(), user.getEmail(), user.getPhoneNumber(),
+                user.getCreatedAt(),
+                location == null ? null : location.getY(),
+                location == null ? null : location.getX(),
+                user.getLastLocationUpdatedAt(),
+                photoRepository.findAllByUploader(user).stream().map(p -> new ExportedPhotoDTO(
+                        p.getId(),
+                        gcsStorageService.generateSignedUrl(photosBucketName, p.getStorageUrl(), 60, TimeUnit.MINUTES),
+                        p.getVisibility(), p.getUploadedAt(), p.getLocation().getY(), p.getLocation().getX())).toList(),
+                friendshipRepository.findFriends(user.getId()).stream()
+                        .map(friend -> new ExportedFriendshipDTO(friend.getId(), friend.getUsername())).toList());
     }
 
-    /**
-     * Prüft, ob ein Benutzer (basierend auf der Telefonnummer) für die Registrierung zugelassen ist.
-     * Logik: Erlaubt, wenn die Nummer NICHT in der Sperrliste (blocked_numbers) steht.
-     *
-     * @param phoneNumber Die zu prüfende Telefonnummer.
-     * @return true wenn der User NICHT blockiert ist, sonst false.
-     */
-    @Transactional(readOnly = true)
-    public boolean checkAllowed(String phoneNumber) {
-        if (phoneNumber == null || phoneNumber.isBlank()) {
-            return false;
-        }
-        // Wenn die Nummer existiert, ist sie blockiert -> return false (nicht allowed)
-        // Wenn sie NICHT existiert -> return true (allowed)
-        return !blockedNumberRepository.existsByPhoneNumber(phoneNumber);
-    }
+    // --- Andere finden ---
 
-
-    /**
-     * Updates the profile image for a given user. Deletes the old profile image if it exists, uploads
-     * the new one to cloud storage, updates the user's profile image URL, and then saves the user
-     * entity with the updated profile image reference. Finally, it returns the updated user profile.
-     *
-     * @param user the user whose profile image is being updated
-     * @param file the new profile image as a multipart file
-     * @return the updated user profile as a UserDTO
-     * @throws RuntimeException if there is an error processing the profile image
-     */
     @Transactional
-    public UserDTO updateProfileImage(User user, MultipartFile file) {
-        try {
-            // 1. Altes Bild löschen, falls vorhanden (Clean Code / Kostenersparnis)
-            String oldImageName = user.getProfileImageUrl();
-            if (oldImageName != null && !oldImageName.isBlank()) {
-                // Wir löschen das alte Bild aus dem Bucket
-                gcsStorageService.deleteFile(profileImagesBucketName, oldImageName);
-            }
+    public void updateUserLocation(User user, LocationUpdateRequestDTO request) {
+        Point location = geometryFactory.createPoint(new Coordinate(request.longitude(), request.latitude()));
+        userRepository.setLocation(user.getId(), location, OffsetDateTime.now());
+    }
 
-            // 2. Neues Bild hochladen (nutzt jetzt die neue Methode mit Unique-Name)
-            String newObjectName = gcsStorageService.uploadProfileImage(user.getFirebaseUid(), file);
+    /** Fremde in der Nähe des zuletzt gemeldeten eigenen Standorts. */
+    public List<UserDTO> getNearbyUsers(User user) {
+        return userRepository.findStrangersNearby(user.getId()).stream().map(this::getUserProfile).toList();
+    }
 
-            // 3. User in der Datenbank aktualisieren
-            user.setProfileImageUrl(newObjectName);
-            User savedUser = userRepository.save(user);
+    public Page<UserDTO> searchUsers(String query, User currentUser, int page, int size) {
+        String escaped = query.strip().replace("!", "!!").replace("%", "!%").replace("_", "!_");
+        return userRepository.searchUsers(escaped, currentUser.getId(), PageRequest.of(page, Math.min(size, MAX_PAGE_SIZE)))
+                .map(this::getUserProfile);
+    }
 
-            // 4. Aktualisiertes Profil (als DTO) zurückgeben
-            return getUserProfile(savedUser);
+    // --- Helfer ---
 
-        } catch (IOException e) {
-            throw new RuntimeException("Failed to upload new profile image: " + e.getMessage(), e);
+    private String signProfileImage(User user) {
+        String objectName = user.getProfileImageUrl();
+        return objectName == null || objectName.isBlank() ? null
+                : gcsStorageService.generateSignedUrl(profileImagesBucketName, objectName, 15, TimeUnit.MINUTES);
+    }
+
+    private void requireFreeUsername(String username) {
+        if (userRepository.isUsernameTaken(username)) {
+            throw usernameTaken();
         }
+    }
+
+    private static ResponseStatusException usernameTaken() {
+        return new ResponseStatusException(HttpStatus.CONFLICT, "Username is already taken.");
     }
 }

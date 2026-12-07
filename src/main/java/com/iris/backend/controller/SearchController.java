@@ -3,9 +3,9 @@ package com.iris.backend.controller;
 import com.iris.backend.dto.UserDTO;
 import com.iris.backend.model.User;
 import com.iris.backend.service.UserService;
+import jakarta.validation.constraints.Min;
+import jakarta.validation.constraints.NotBlank;
 import org.springframework.data.domain.Page;
-import org.springframework.data.domain.Pageable;
-import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -22,17 +22,12 @@ public class SearchController {
         this.userService = userService;
     }
 
+    /** Sucht im Benutzernamen; höchstens 50 pro Seite. */
     @GetMapping("/users")
-    public ResponseEntity<Page<UserDTO>> searchUsers(
-            @RequestParam String query,
-            @AuthenticationPrincipal User currentUser,
-            Pageable pageable) {
-
-        if (query == null || query.trim().isEmpty()) {
-            return ResponseEntity.badRequest().build();
-        }
-
-        Page<UserDTO> results = userService.searchUsers(query, currentUser, pageable);
-        return ResponseEntity.ok(results);
+    public Page<UserDTO> searchUsers(@AuthenticationPrincipal User user,
+                                     @RequestParam @NotBlank String query,
+                                     @RequestParam(defaultValue = "0") @Min(0) int page,
+                                     @RequestParam(defaultValue = "20") @Min(1) int size) {
+        return userService.searchUsers(query, user, page, size);
     }
 }

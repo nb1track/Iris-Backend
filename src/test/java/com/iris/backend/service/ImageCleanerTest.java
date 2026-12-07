@@ -74,6 +74,16 @@ class ImageCleanerTest {
         assertThat(name).isEqualTo(info.getValue().getName()).endsWith(".png").doesNotContain("Ferien");
     }
 
+    @Test
+    void profileImagesAreCleanedToo() throws Exception {
+        Storage storage = mock(Storage.class);
+        byte[] png = image("png");
+        new GcsStorageService(storage, "photos", "profiles").uploadProfileImage(concat(png, "GEHEIM".getBytes()));
+        ArgumentCaptor<BlobInfo> info = ArgumentCaptor.forClass(BlobInfo.class);
+        verify(storage).create(info.capture(), aryEqPng(png));
+        assertThat(info.getValue().getBucket()).isEqualTo("profiles");
+    }
+
     private static byte[] aryEqPng(byte[] png) {
         return argThat(b -> Arrays.equals(b, png));
     }

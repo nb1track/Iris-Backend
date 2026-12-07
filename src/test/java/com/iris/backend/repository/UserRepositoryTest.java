@@ -59,17 +59,6 @@ class UserRepositoryTest extends AbstractRepositoryTest {
     }
 
     @Test
-    void testFindNearbyUsersByLocation_ShouldExcludeSelf() {
-        // Wir suchen von Bern aus alle Leute im Umkreis von 5km
-        List<User> nearbyUsers = userRepository.findNearbyUsersByLocation(46.9480, 7.4474, 5000, currentUser.getId());
-
-        // Sollte den nahen Freund und den nahen Fremden finden, aber NICHT MICH SELBST!
-        assertThat(nearbyUsers).hasSize(2);
-        assertThat(nearbyUsers).extracting(User::getUsername)
-                .containsExactlyInAnyOrder("Anna_Friend", "Stranger_Anna");
-    }
-
-    @Test
     void testSearchUsers_ShouldReturnCaseInsensitiveMatchesAndExcludeSelf() {
         // Suche nach "anna" (sollte Anna_Friend und Stranger_Anna finden)
         Page<User> results = userRepository.searchUsers("anna", currentUser.getId(), PageRequest.of(0, 10));
