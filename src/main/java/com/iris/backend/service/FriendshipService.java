@@ -131,7 +131,7 @@ public class FriendshipService {
                         // 'true' = Lade Foto-Infos (Coverbild etc.)
                         spotInfo = galleryFeedService.getFeedItemForPlace(gp, true);
                     } else if (spotEntity instanceof CustomPlace cp) {
-                        spotInfo = galleryFeedService.getFeedItemForPlace(cp, true);
+                        spotInfo = galleryFeedService.getFeedItemForPlace(cp);
                     } else {
                         return null; // Sollte nicht passieren
                     }

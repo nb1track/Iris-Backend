@@ -62,6 +62,7 @@ class HistoricalFeedRepositoryTest extends AbstractRepositoryTest {
 
         CustomPlace customPlace = new CustomPlace();
         customPlace.setCreator(testUser);
+        customPlace.setOwner(testUser);
         customPlace.setName("Bern Geheimtipp");
         customPlace.setLocation(createPoint(7.4480, 46.9490));
         customPlace.setRadiusMeters(500);

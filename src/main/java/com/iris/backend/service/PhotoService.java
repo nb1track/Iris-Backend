@@ -17,9 +17,11 @@ import org.locationtech.jts.geom.Point;
 import org.locationtech.jts.geom.PrecisionModel;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Lazy;
+import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.multipart.MultipartFile;
+import org.springframework.web.server.ResponseStatusException;
 import java.io.IOException;
 import java.time.OffsetDateTime;
 import java.util.*;
@@ -34,7 +36,7 @@ public class PhotoService {
     private final GcsStorageService gcsStorageService;
     private final UserRepository userRepository;
     private final FriendshipService friendshipService;
-    private final CustomPlaceRepository customPlaceRepository;
+    private final SpotAccessService spotAccessService;
     private final PhotoLikeRepository photoLikeRepository;
     private final GeometryFactory geometryFactory = new GeometryFactory(new PrecisionModel(), 4326);
     private final String photosBucketName;
@@ -53,7 +55,7 @@ public class PhotoService {
             UserRepository userRepository,
             //Services
             @Lazy FriendshipService friendshipService,
-            CustomPlaceRepository customPlaceRepository,
+            SpotAccessService spotAccessService,
             PhotoLikeRepository photoLikeRepository,
             FcmService fcmService,
             ObjectMapper objectMapper,
@@ -69,7 +71,7 @@ public class PhotoService {
         this.gcsStorageService = gcsStorageService;
         this.userRepository = userRepository;
         this.friendshipService = friendshipService;
-        this.customPlaceRepository = customPlaceRepository;
+        this.spotAccessService = spotAccessService;
         this.photoLikeRepository = photoLikeRepository;
         this.fcmService = fcmService;
         this.objectMapper = objectMapper;
@@ -89,28 +91,38 @@ public class PhotoService {
         }
 
         try {
-            String objectName = gcsStorageService.uploadPhoto(file);
             Point location = geometryFactory.createPoint(new Coordinate(longitude, latitude));
 
             Photo newPhoto = new Photo();
             newPhoto.setUploader(uploader);
             newPhoto.setLocation(location);
             newPhoto.setVisibility(visibility);
-            newPhoto.setStorageUrl(objectName);
 
             if (googlePlaceId != null) {
                 GooglePlace place = googlePlaceRepository.findById(googlePlaceId)
                         .orElseThrow(() -> new RuntimeException("GooglePlace with ID " + googlePlaceId + " not found."));
                 newPhoto.setGooglePlace(place);
             } else if (customPlaceId != null) {
-                CustomPlace place = customPlaceRepository.findById(customPlaceId)
-                        .orElseThrow(() -> new RuntimeException("CustomPlace with ID " + customPlaceId + " not found."));
-                newPhoto.setCustomPlace(place);
+                newPhoto.setCustomPlace(spotAccessService.requireUpload(customPlaceId, uploader, location));
+            }
+
+            CustomPlaceChallenge challenge = null;
+            if (challengeId != null) {
+                challenge = challengeRepository.findByIdAndCustomPlaceChallengesActivatedTrue(challengeId)
+                        .filter(c -> c.getCustomPlace().getId().equals(customPlaceId))
+                        .orElseThrow(() -> new ResponseStatusException(HttpStatus.BAD_REQUEST, "Challenge does not belong to this spot."));
             }
 
             OffsetDateTime now = OffsetDateTime.now();
             newPhoto.setUploadedAt(now);
             newPhoto.setExpiresAt(visibility == PhotoVisibility.PUBLIC ? now.plusHours(48) : now.plusDays(7));
+            // Challenge-Fotos bleiben in der Rangliste, bis der Spot abläuft
+            if (challenge != null && challenge.getCustomPlace().getExpiresAt().isAfter(newPhoto.getExpiresAt())) {
+                newPhoto.setExpiresAt(challenge.getCustomPlace().getExpiresAt());
+            }
+
+            // Erst hochladen, wenn alle Prüfungen bestanden sind
+            newPhoto.setStorageUrl(gcsStorageService.uploadPhoto(file));
 
             Photo savedPhoto = photoRepository.save(newPhoto);
 
@@ -127,11 +139,7 @@ public class PhotoService {
                 }
             }
 
-            if (challengeId != null) {
-                // Finde die Challenge-Instanz
-                CustomPlaceChallenge challenge = challengeRepository.findById(challengeId)
-                        .orElseThrow(() -> new RuntimeException("Challenge not found with ID: " + challengeId));
-
+            if (challenge != null) {
                 // Erstelle den "Abschluss"-Eintrag
                 ChallengeCompletion completion = new ChallengeCompletion();
                 completion.setChallenge(challenge);
@@ -216,13 +224,16 @@ public class PhotoService {
             return toPhotoResponseDTO(photo);
         }
 
-        // 2. PUBLIC oder VISIBLE_TO_ALL -> Jeder darf es sehen
-        if (photo.getVisibility() == PhotoVisibility.PUBLIC || photo.getVisibility() == PhotoVisibility.VISIBLE_TO_ALL) {
+        // 2. Am Ort sichtbar (PUBLIC, VISIBLE_TO_ALL) -> jeder, der Zugang zum Ort hat.
+        //    Ohne Ort (z.B. Spot gelöscht) gibt es niemanden, für den es "am Ort" sichtbar wäre.
+        boolean hasPlaceAccess = photo.getGooglePlace() != null
+                || photo.getCustomPlace() != null && spotAccessService.hasAccess(photo.getCustomPlace(), currentUser);
+        if (photo.getVisibility() != PhotoVisibility.FRIENDS && hasPlaceAccess) {
             return toPhotoResponseDTO(photo);
         }
 
-        // 3. Fall: Das Foto ist FRIENDS-Only
-        if (photo.getVisibility() == PhotoVisibility.FRIENDS) {
+        // 3. Für Freunde sichtbar (FRIENDS, VISIBLE_TO_ALL)
+        if (photo.getVisibility() != PhotoVisibility.PUBLIC) {
             Optional<Friendship> friendship = friendshipRepository.findFriendshipBetweenUsers(currentUser, uploader);
 
             if (friendship.isPresent() && friendship.get().getStatus() == FriendshipStatus.ACCEPTED) {
@@ -313,6 +324,7 @@ public class PhotoService {
      */
     @Transactional(readOnly = true)
     public List<PhotoResponseDTO> findHistoricalPhotosForCustomPlaceFromOthers(UUID customPlaceId, List<HistoricalPointDTO> history, User currentUser) {
+        spotAccessService.requireAccess(customPlaceId, currentUser);
         if (history == null || history.isEmpty()) return List.of();
         try {
             String historyJson = objectMapper.writeValueAsString(history);
@@ -351,6 +363,11 @@ public class PhotoService {
      * uploader details, place information (polymorphic), and dynamically loaded like count
      */
     public PhotoResponseDTO toPhotoResponseDTO(Photo photo) {
+        return toPhotoResponseDTO(photo, photoLikeRepository.countByIdPhotoId(photo.getId()));
+    }
+
+    /** Für Listen: die Like-Zahlen vorher gesammelt laden, statt pro Foto eine Abfrage zu machen. */
+    public PhotoResponseDTO toPhotoResponseDTO(Photo photo, int currentLikeCount) {
         User uploader = photo.getUploader();
 
         // 1. Signierte URLs generieren
@@ -384,10 +401,7 @@ public class PhotoService {
         }
         // (Wenn beide null sind, war es ein "FRIENDS" Upload ohne Ort -> placeName bleibt "Friends Feed")
 
-        // 3. Like-Anzahl holen (unverändert)
-        int currentLikeCount = photoLikeRepository.countByIdPhotoId(photo.getId());
-
-        // 4. Das NEUE DTO zurückgeben
+        // 3. Das NEUE DTO zurückgeben
         return new PhotoResponseDTO(
                 photo.getId(),
                 signedPhotoUrl,

@@ -6,13 +6,10 @@ import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.testcontainers.containers.PostgreSQLContainer;
-import org.testcontainers.junit.jupiter.Container;
-import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.utility.DockerImageName;
 
 @DataJpaTest
 @AutoConfigureTestDatabase(replace = AutoConfigureTestDatabase.Replace.NONE)
-@Testcontainers
 @ActiveProfiles("test")
 public abstract class AbstractRepositoryTest {
 
@@ -20,11 +17,16 @@ public abstract class AbstractRepositoryTest {
             .parse("postgis/postgis:15-3.3")
             .asCompatibleSubstituteFor("postgres");
 
-    @Container
-    static PostgreSQLContainer<?> postgisContainer = new PostgreSQLContainer<>(POSTGIS_IMAGE)
+    // Ein Container für alle Testklassen: Spring cached den Context über Klassen hinweg,
+    // mit @Container würde die DB nach jeder Klasse gestoppt.
+    public static final PostgreSQLContainer<?> postgisContainer = new PostgreSQLContainer<>(POSTGIS_IMAGE)
             .withDatabaseName("iris_test")
             .withUsername("test")
             .withPassword("test");
+
+    static {
+        postgisContainer.start();
+    }
 
     @DynamicPropertySource
     static void registerPgProperties(DynamicPropertyRegistry registry) {

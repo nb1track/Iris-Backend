@@ -3,11 +3,18 @@ package com.iris.backend.service;
 import com.iris.backend.dto.*;
 import com.iris.backend.model.*;
 import com.iris.backend.repository.*;
+import com.iris.backend.repository.ChallengeCompletionRepository.FinishedCount;
+import com.iris.backend.repository.PhotoLikeRepository.LikeCount;
+import org.springframework.data.domain.Sort;
+import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.server.ResponseStatusException;
 
+import java.time.OffsetDateTime;
 import java.util.Comparator;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.stream.Collectors;
@@ -15,87 +22,106 @@ import java.util.stream.Collectors;
 @Service
 public class ChallengeService {
 
+    private final SpotAccessService spotAccessService;
+    private final ChallengeDefinitionRepository definitionRepository;
     private final CustomPlaceChallengeRepository challengeRepository;
     private final ChallengeParticipantRepository participantRepository;
     private final ChallengeCompletionRepository completionRepository;
+    private final PhotoRepository photoRepository;
+    private final PhotoLikeRepository photoLikeRepository;
     private final UserService userService;
     private final PhotoService photoService;
 
-    public ChallengeService(CustomPlaceChallengeRepository challengeRepository,
+    public ChallengeService(SpotAccessService spotAccessService,
+                            ChallengeDefinitionRepository definitionRepository,
+                            CustomPlaceChallengeRepository challengeRepository,
                             ChallengeParticipantRepository participantRepository,
                             ChallengeCompletionRepository completionRepository,
+                            PhotoRepository photoRepository,
+                            PhotoLikeRepository photoLikeRepository,
                             UserService userService,
                             PhotoService photoService) {
+        this.spotAccessService = spotAccessService;
+        this.definitionRepository = definitionRepository;
         this.challengeRepository = challengeRepository;
         this.participantRepository = participantRepository;
         this.completionRepository = completionRepository;
+        this.photoRepository = photoRepository;
+        this.photoLikeRepository = photoLikeRepository;
         this.userService = userService;
         this.photoService = photoService;
     }
 
     @Transactional(readOnly = true)
     public List<ChallengeDTO> getChallengesForPlace(UUID placeId, User currentUser) {
-        List<CustomPlaceChallenge> challenges = challengeRepository.findByCustomPlaceId(placeId);
+        CustomPlace place = spotAccessService.requireAccess(placeId, currentUser);
+        if (!place.isChallengesActivated()) {
+            return List.of();
+        }
+        List<CustomPlaceChallenge> challenges = challengeRepository.findByCustomPlaceIdOrderByCreatedAt(placeId);
+        if (challenges.isEmpty()) {
+            return List.of();
+        }
 
-        return challenges.stream()
-                .map(challenge -> toChallengeDTO(challenge, currentUser))
-                .collect(Collectors.toList());
+        List<UUID> ids = challenges.stream().map(CustomPlaceChallenge::getId).toList();
+        Map<UUID, List<User>> participants = participantRepository.findByChallengeIds(ids).stream()
+                .collect(Collectors.groupingBy(p -> p.getId().getPlaceChallengeId(),
+                        Collectors.mapping(ChallengeParticipant::getUser, Collectors.toList())));
+        Map<UUID, Long> finished = finishedCounts(ids);
+
+        return challenges.stream().map(challenge -> {
+            List<User> joined = participants.getOrDefault(challenge.getId(), List.of());
+            return new ChallengeDTO(
+                    challenge.getId(),
+                    challenge.getChallengeDefinition().getName(),
+                    progress(finished.getOrDefault(challenge.getId(), 0L), joined.size()),
+                    challenge.getChallengeDefinition().getIconKey(),
+                    contains(joined, currentUser),
+                    joined.stream().map(userService::getUserProfile).toList()
+            );
+        }).toList();
     }
 
     @Transactional
     public void joinChallenge(JoinChallengeRequestDTO request, User currentUser) {
-        UUID challengeId = request.challengeId();
+        CustomPlaceChallenge challenge = getActiveChallenge(request.challengeId());
+        spotAccessService.requireAccess(challenge.getCustomPlace(), currentUser);
+        spotAccessService.requireRunning(challenge.getCustomPlace());
 
-        CustomPlaceChallenge challenge = challengeRepository.findById(challengeId)
-                .orElseThrow(() -> new RuntimeException("Challenge not found"));
-
-        ChallengeParticipantId participantId = new ChallengeParticipantId(currentUser.getId(), challengeId);
-
-        if (participantRepository.existsById(participantId)) {
-            // User ist bereits gejoint, nichts zu tun
+        ChallengeParticipantId id = new ChallengeParticipantId(currentUser.getId(), challenge.getId());
+        if (participantRepository.existsById(id)) {
             return;
         }
-
-        ChallengeParticipant newParticipant = new ChallengeParticipant();
-        newParticipant.setId(participantId);
-        newParticipant.setUser(currentUser);
-        newParticipant.setChallenge(challenge);
-
-        participantRepository.save(newParticipant);
+        ChallengeParticipant participant = new ChallengeParticipant();
+        participant.setId(id);
+        participant.setUser(currentUser);
+        participant.setChallenge(challenge);
+        participantRepository.save(participant);
     }
 
     @Transactional(readOnly = true)
     public ChallengeContentDTO getChallengeContent(UUID challengeId, User currentUser) {
-        // 1. Challenge-Hauptobjekt holen
-        CustomPlaceChallenge challenge = challengeRepository.findById(challengeId)
-                .orElseThrow(() -> new RuntimeException("Challenge not found"));
+        CustomPlaceChallenge challenge = getActiveChallenge(challengeId);
+        spotAccessService.requireAccess(challenge.getCustomPlace(), currentUser);
+        List<User> joined = participantRepository.findByChallengeIds(List.of(challengeId)).stream()
+                .map(ChallengeParticipant::getUser).toList();
+        long finished = finishedCounts(List.of(challengeId)).getOrDefault(challengeId, 0L);
 
-        ChallengeDefinition definition = challenge.getChallengeDefinition();
+        List<Photo> photos = photoRepository.findVisibleChallengePhotos(
+                challengeId, currentUser.getId(), OffsetDateTime.now());
+        Map<UUID, Integer> likes = photos.isEmpty() ? Map.of()
+                : photoLikeRepository.countByPhotoIds(photos.stream().map(Photo::getId).toList()).stream()
+                        .collect(Collectors.toMap(LikeCount::getPhotoId, LikeCount::getLikes));
+        List<PhotoResponseDTO> images = photos.stream()
+                .map(photo -> photoService.toPhotoResponseDTO(photo, likes.getOrDefault(photo.getId(), 0)))
+                .toList();
 
-        // 2. Alle Teilnehmer und Abschlüsse holen
-        List<User> participants = participantRepository.findParticipantsByChallengeId(challengeId);
-        List<ChallengeCompletion> completions = completionRepository.findByChallengeId(challengeId);
-
-        // 3. Basis-Infos berechnen (Progress, Joined-Status)
-        boolean isJoined = participants.stream()
-                .anyMatch(p -> p.getId().equals(currentUser.getId()));
-
-        int progress = calculateProgress(challengeId, participants.size());
-
-        // 4. "images" Liste erstellen (Alle Fotos der Challenge)
-        List<PhotoResponseDTO> allImages = completions.stream()
-                .map(ChallengeCompletion::getPhoto)
-                .filter(photo -> photo != null) // Filtern, falls Foto gelöscht wurde
-                .map(photoService::toPhotoResponseDTO) // Foto-Entity -> DTO
-                .sorted(Comparator.comparing(PhotoResponseDTO::timestamp).reversed()) // Neueste zuerst
-                .collect(Collectors.toList());
-
-        // 5. "ranking" Liste erstellen (Top 3 nach Likes)
-        AtomicInteger rank = new AtomicInteger(1); // Für Rank 1, 2, 3
-        List<RankingItemDTO> ranking = allImages.stream()
-                .sorted(Comparator.comparingInt(PhotoResponseDTO::likeCount).reversed()) // Meiste Likes zuerst
+        // Top 3 nach Likes
+        AtomicInteger rank = new AtomicInteger(1);
+        List<RankingItemDTO> ranking = images.stream()
+                .sorted(Comparator.comparingInt(PhotoResponseDTO::likeCount).reversed())
                 .limit(3)
-                .map(dto -> new RankingItemDTO( // PhotoResponseDTO -> RankingItemDTO
+                .map(dto -> new RankingItemDTO(
                         rank.getAndIncrement(),
                         dto.photoId(),
                         dto.storageUrl(),
@@ -109,55 +135,77 @@ public class ChallengeService {
                         dto.profileImageUrl(),
                         dto.likeCount()
                 ))
-                .collect(Collectors.toList());
+                .toList();
 
-        // 6. Finale DTO zusammensetzen
         return new ChallengeContentDTO(
                 challenge.getId(),
-                definition.getName(),
-                progress,
-                definition.getIconKey(),
-                isJoined,
-                allImages,
+                challenge.getChallengeDefinition().getName(),
+                progress(finished, joined.size()),
+                challenge.getChallengeDefinition().getIconKey(),
+                contains(joined, currentUser),
+                images,
                 ranking
         );
     }
-    private ChallengeDTO toChallengeDTO(CustomPlaceChallenge challenge, User currentUser) {
-        // 1. Teilnehmer holen und in DTOs umwandeln
-        List<User> participants = participantRepository.findParticipantsByChallengeId(challenge.getId());
-        List<UserDTO> participantDTOs = participants.stream()
-                .map(userService::getUserProfile) // Wiederverwenden der Logik für signierte URLs!
-                .collect(Collectors.toList());
 
-        // 2. Prüfen, ob der aktuelle User gejoint ist
-        boolean isJoined = participants.stream()
-                .anyMatch(p -> p.getId().equals(currentUser.getId()));
-
-        // 3. Progress berechnen
-        int progress = calculateProgress(challenge.getId(), participants.size());
-
-        // 4. Definition-Infos holen
-        ChallengeDefinition definition = challenge.getChallengeDefinition();
-
-        return new ChallengeDTO(
-                challenge.getId(),
-                definition.getName(),
-                progress,
-                definition.getIconKey(),
-                isJoined,
-                participantDTOs
-        );
+    public List<ChallengeDefinitionDTO> getDefinitions() {
+        return definitionRepository.findAll(Sort.by("name")).stream()
+                .map(d -> new ChallengeDefinitionDTO(d.getId(), d.getName(), d.getIconKey())).toList();
     }
 
-    private int calculateProgress(UUID challengeId, int participantCount) {
-        if (participantCount == 0) {
-            return 0; // Keine Division durch Null
+    @Transactional
+    public ChallengeDTO addChallenge(UUID placeId, Long definitionId, User currentUser) {
+        CustomPlace place = spotAccessService.requireOwner(placeId, currentUser);
+        ChallengeDefinition definition = definitionRepository.findById(definitionId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Challenge definition not found."));
+        if (challengeRepository.existsByCustomPlaceIdAndChallengeDefinitionId(placeId, definitionId)) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "Spot already has this challenge.");
         }
+        CustomPlaceChallenge challenge = new CustomPlaceChallenge();
+        challenge.setCustomPlace(place);
+        challenge.setChallengeDefinition(definition);
+        challengeRepository.save(challenge);
+        return new ChallengeDTO(challenge.getId(), definition.getName(), 0, definition.getIconKey(), false, List.of());
+    }
 
-        // Zähle, wie viele Abschlüsse (z.B. Foto-Uploads) es gibt
-        int completionCount = completionRepository.countByChallengeId(challengeId);
+    @Transactional
+    public void removeChallenge(UUID placeId, UUID challengeId, User currentUser) {
+        spotAccessService.requireOwner(placeId, currentUser);
+        if (!challengeRepository.existsByIdAndCustomPlaceId(challengeId, placeId)) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Challenge not found.");
+        }
+        delete(List.of(challengeId));
+    }
 
-        // Berechne % (z.B. 3 Abschlüsse / 10 Teilnehmer * 100 = 30%)
-        return (int) Math.round(((double) completionCount / participantCount) * 100);
+    @Transactional
+    public void deleteAllOfPlace(UUID placeId) {
+        delete(challengeRepository.findIdsByPlace(placeId));
+    }
+
+    private void delete(List<UUID> challengeIds) {
+        if (challengeIds.isEmpty()) {
+            return;
+        }
+        completionRepository.deleteByChallengeIds(challengeIds);
+        participantRepository.deleteByChallengeIds(challengeIds);
+        challengeRepository.deleteAllByIdInBatch(challengeIds);
+    }
+
+    private CustomPlaceChallenge getActiveChallenge(UUID challengeId) {
+        return challengeRepository.findByIdAndCustomPlaceChallengesActivatedTrue(challengeId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Challenge not found."));
+    }
+
+    private Map<UUID, Long> finishedCounts(List<UUID> challengeIds) {
+        return completionRepository.countFinishedParticipants(challengeIds).stream()
+                .collect(Collectors.toMap(FinishedCount::getChallengeId, FinishedCount::getFinished));
+    }
+
+    private static boolean contains(List<User> users, User user) {
+        return users.stream().anyMatch(u -> u.getId().equals(user.getId()));
+    }
+
+    private static int progress(long finished, int participantCount) {
+        return participantCount == 0 ? 0 : (int) Math.round(100.0 * finished / participantCount);
     }
 }

@@ -8,17 +8,25 @@ import com.iris.backend.model.CustomPlace;
 import com.iris.backend.model.User;
 import com.iris.backend.service.ChallengeService;
 import com.iris.backend.service.CustomPlaceService;
+import com.iris.backend.service.SpotAccessService;
+import com.iris.backend.service.SpotPricing;
 import com.iris.backend.service.GalleryFeedService; // NEUER SERVICE
 import jakarta.validation.Valid;
+import jakarta.validation.Validator;
+import jakarta.validation.constraints.Max;
+import jakarta.validation.constraints.Min;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.multipart.MultipartFile;
+import org.springframework.web.server.ResponseStatusException;
 
+import java.io.IOException;
 import java.util.List;
 import java.util.UUID;
+import java.util.stream.Collectors;
 
 @RestController
 @RequestMapping("/api/v1/custom-places")
@@ -27,17 +35,22 @@ public class CustomPlaceController {
     private final CustomPlaceService customPlaceService;
     private final GalleryFeedService galleryFeedService;
     private final ChallengeService challengeService;
+    private final SpotAccessService spotAccessService;
     private final ObjectMapper objectMapper;
+    private final Validator validator;
 
-    // Konstruktor bereinigt: PlaceService ist entfernt
     public CustomPlaceController(CustomPlaceService customPlaceService,
                                  GalleryFeedService galleryFeedService,
                                  ChallengeService challengeService,
-                                 ObjectMapper objectMapper) {
+                                 SpotAccessService spotAccessService,
+                                 ObjectMapper objectMapper,
+                                 Validator validator) {
         this.customPlaceService = customPlaceService;
         this.galleryFeedService = galleryFeedService;
         this.challengeService = challengeService;
+        this.spotAccessService = spotAccessService;
         this.objectMapper = objectMapper;
+        this.validator = validator;
     }
 
     /**
@@ -50,40 +63,32 @@ public class CustomPlaceController {
     public ResponseEntity<GalleryFeedItemDTO> createCustomPlace(
             @RequestPart("data") String dataJson,
             @RequestPart("image") MultipartFile coverImage,
-            @AuthenticationPrincipal User currentUser) throws JsonProcessingException {
+            @AuthenticationPrincipal User currentUser) throws IOException {
 
-        // 1. Parse das JSON manuell
-        CreateCustomPlaceRequestDTO request = objectMapper.readValue(dataJson, CreateCustomPlaceRequestDTO.class);
-
-        // 2. Erstelle den Spot (inklusive Bild-Upload im Service)
-        try {
-            CustomPlace newPlaceEntity = customPlaceService.createCustomPlace(request, coverImage, currentUser);
-
-            // 3. Konvertiere das Entity in ein DTO
-            GalleryFeedItemDTO newPlaceDTO = galleryFeedService.getFeedItemForPlace(newPlaceEntity, true);
-
-            return ResponseEntity.status(HttpStatus.CREATED).body(newPlaceDTO);
-        } catch (Exception e) {
-            throw new RuntimeException("Fehler beim Erstellen des Custom Places: " + e.getMessage());
-        }
+        CustomPlace place = customPlaceService.createCustomPlace(
+                parse(dataJson, CreateCustomPlaceRequestDTO.class), coverImage, currentUser);
+        return ResponseEntity.status(HttpStatus.CREATED).body(galleryFeedService.getFeedItemForPlace(place));
     }
 
     /**
      * Holt die Teilnehmer eines Custom Place (User, die dort hochgeladen haben).
      */
     @GetMapping("/{placeId}/participants")
-    public ResponseEntity<List<ParticipantDTO>> getParticipantsForPlace( // Typ geändert
-                                                                         @PathVariable UUID placeId,
-                                                                         @AuthenticationPrincipal User currentUser) {
-        try {
-            // Service gibt jetzt ParticipantDTO zurück
-            List<ParticipantDTO> participants = customPlaceService.getParticipants(placeId, currentUser);
-            return ResponseEntity.ok(participants);
-        } catch (SecurityException e) {
-            return ResponseEntity.status(HttpStatus.FORBIDDEN).build();
-        } catch (RuntimeException e) {
-            return ResponseEntity.notFound().build();
-        }
+    public ResponseEntity<List<ParticipantDTO>> getParticipantsForPlace(
+            @PathVariable UUID placeId,
+            @AuthenticationPrincipal User currentUser) {
+
+        return ResponseEntity.ok(customPlaceService.getParticipants(placeId, currentUser));
+    }
+
+    /** Preis für die Anzeige beim Erstellen. Bezahlung wird noch nicht geprüft. */
+    @GetMapping("/price")
+    public ResponseEntity<SpotPriceDTO> getPrice(
+            @RequestParam @Min(SpotPricing.MIN_RADIUS) @Max(SpotPricing.MAX_RADIUS) int radiusMeters,
+            @RequestParam @Min(1) @Max(SpotPricing.MAX_DAYS) int days,
+            @RequestParam(defaultValue = "false") boolean trendingBoost) {
+
+        return ResponseEntity.ok(new SpotPriceDTO(SpotPricing.price(radiusMeters, days, trendingBoost), "CHF"));
     }
 
     /**
@@ -161,32 +166,100 @@ public class CustomPlaceController {
             @PathVariable UUID placeId,
             @RequestPart(value = "data", required = false) String dataJson,
             @RequestPart(value = "image", required = false) MultipartFile coverImage,
-            @AuthenticationPrincipal User currentUser) throws JsonProcessingException {
+            @AuthenticationPrincipal User currentUser) throws IOException {
 
-        UpdateCustomPlaceRequestDTO request = null;
+        CustomPlace place = customPlaceService.updateCustomPlace(placeId,
+                parse(dataJson == null ? "{}" : dataJson, UpdateCustomPlaceRequestDTO.class), coverImage, currentUser);
+        return ResponseEntity.ok(galleryFeedService.getFeedItemForPlace(place));
+    }
 
-        // JSON nur parsen, wenn es auch mitgeschickt wurde
-        if (dataJson != null) {
-            request = objectMapper.readValue(dataJson, UpdateCustomPlaceRequestDTO.class);
-        } else {
-            // Wenn kein Text-Update, erstellen wir ein leeres DTO (alle Felder null)
-            request = new UpdateCustomPlaceRequestDTO(null, null, null, null, null, null, null, null, null);
-        }
+    /** Löscht den Spot. Fotos bleiben bei ihren Uploadern. */
+    @DeleteMapping("/{placeId}")
+    public ResponseEntity<Void> deleteCustomPlace(@PathVariable UUID placeId, @AuthenticationPrincipal User currentUser) {
+        customPlaceService.deleteCustomPlace(placeId, currentUser);
+        return ResponseEntity.noContent().build();
+    }
 
+    // --- Zugang zu geschützten Spots ---
+
+    /** Habe ich Zugang? NONE, PENDING oder GRANTED. */
+    @GetMapping("/{placeId}/access")
+    public ResponseEntity<SpotAccessDTO> getAccess(@PathVariable UUID placeId, @AuthenticationPrincipal User currentUser) {
+        return ResponseEntity.ok(new SpotAccessDTO(spotAccessService.getStatus(placeId, currentUser)));
+    }
+
+    /** Passwort / QR-Code einlösen oder (bei Anfrage-Spots) Zugang anfragen. */
+    @PostMapping("/{placeId}/access")
+    public ResponseEntity<SpotAccessDTO> enter(@PathVariable UUID placeId,
+                                               @RequestBody EnterSpotRequestDTO request,
+                                               @AuthenticationPrincipal User currentUser) {
+        return ResponseEntity.ok(new SpotAccessDTO(spotAccessService.enter(placeId, request.accessKey(), currentUser)));
+    }
+
+    /** Offene Anfragen (nur Besitzer). */
+    @GetMapping("/{placeId}/access/requests")
+    public ResponseEntity<List<UserDTO>> getAccessRequests(@PathVariable UUID placeId, @AuthenticationPrincipal User currentUser) {
+        return ResponseEntity.ok(spotAccessService.getRequests(placeId, currentUser));
+    }
+
+    /** Anfrage annehmen (nur Besitzer). */
+    @PutMapping("/{placeId}/access/requests/{userId}")
+    public ResponseEntity<Void> acceptAccessRequest(@PathVariable UUID placeId, @PathVariable UUID userId,
+                                                    @AuthenticationPrincipal User currentUser) {
+        spotAccessService.acceptRequest(placeId, userId, currentUser);
+        return ResponseEntity.noContent().build();
+    }
+
+    /** Anfrage ablehnen oder Zugang entziehen (nur Besitzer). */
+    @DeleteMapping("/{placeId}/access/requests/{userId}")
+    public ResponseEntity<Void> revokeAccess(@PathVariable UUID placeId, @PathVariable UUID userId,
+                                             @AuthenticationPrincipal User currentUser) {
+        spotAccessService.revoke(placeId, userId, currentUser);
+        return ResponseEntity.noContent().build();
+    }
+
+    // --- Challenges verwalten ---
+
+    /** Die feste Liste, aus der Besitzer auswählen. */
+    @GetMapping("/challenge-definitions")
+    public ResponseEntity<List<ChallengeDefinitionDTO>> getChallengeDefinitions() {
+        return ResponseEntity.ok(challengeService.getDefinitions());
+    }
+
+    @PostMapping("/{placeId}/challenges")
+    public ResponseEntity<ChallengeDTO> addChallenge(@PathVariable UUID placeId,
+                                                     @RequestBody @Valid AddChallengeRequestDTO request,
+                                                     @AuthenticationPrincipal User currentUser) {
+        return ResponseEntity.status(HttpStatus.CREATED)
+                .body(challengeService.addChallenge(placeId, request.challengeDefinitionId(), currentUser));
+    }
+
+    @DeleteMapping("/{placeId}/challenges/{challengeId}")
+    public ResponseEntity<Void> removeChallenge(@PathVariable UUID placeId, @PathVariable UUID challengeId,
+                                                @AuthenticationPrincipal User currentUser) {
+        challengeService.removeChallenge(placeId, challengeId, currentUser);
+        return ResponseEntity.noContent().build();
+    }
+
+    /**
+     * Der Teil 'data' kommt als String, damit Clients dafür keinen Content-Type setzen müssen.
+     * Deshalb greift @Valid hier nicht und wir validieren selbst.
+     */
+    private <T> T parse(String json, Class<T> type) {
+        T dto;
         try {
-            // 1. Aktualisiere den Spot im Service
-            CustomPlace updatedPlaceEntity = customPlaceService.updateCustomPlace(placeId, request, coverImage, currentUser);
-
-            // 2. Konvertiere das Entity zurück in ein GalleryFeedItemDTO (damit das Frontend direkt die neuen Daten hat)
-            GalleryFeedItemDTO updatedPlaceDTO = galleryFeedService.getFeedItemForPlace(updatedPlaceEntity, true);
-
-            return ResponseEntity.ok(updatedPlaceDTO);
-
-        } catch (SecurityException e) {
-            // 403 Forbidden, falls ein Fremder versucht den Spot zu bearbeiten
-            return ResponseEntity.status(HttpStatus.FORBIDDEN).build();
-        } catch (Exception e) {
-            throw new RuntimeException("Fehler beim Aktualisieren des Custom Places: " + e.getMessage());
+            dto = objectMapper.readValue(json, type);
+        } catch (JsonProcessingException e) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid JSON in part 'data'.", e);
         }
+        if (dto == null) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Part 'data' is empty.");
+        }
+        String errors = validator.validate(dto).stream()
+                .map(v -> v.getPropertyPath() + " " + v.getMessage()).sorted().collect(Collectors.joining(", "));
+        if (!errors.isEmpty()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, errors);
+        }
+        return dto;
     }
 }

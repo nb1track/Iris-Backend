@@ -64,6 +64,11 @@ public class CustomPlace {
     @Column(name = "created_at", nullable = false)
     private OffsetDateTime createdAt;
 
+    /** Geplante Spots gehen ohne Hintergrundjob live, sobald ihr Termin erreicht ist. */
+    public boolean isLiveNow() {
+        return isLive || (scheduledLiveAt != null && !scheduledLiveAt.isAfter(OffsetDateTime.now()));
+    }
+
     @PrePersist
     protected void onCreate() {
         createdAt = OffsetDateTime.now();

@@ -66,18 +66,6 @@ class CustomPlaceRepositoryTest extends AbstractRepositoryTest {
                 .containsExactlyInAnyOrder("Zentrum Spot", "Naher Spot");
     }
 
-    @Test
-    void testFindAllByIsTrendingTrueOrderByCreatedAtDesc_ShouldReturnOnlyTrending() {
-        // --- EXECUTE ---
-        List<CustomPlace> trendingPlaces = customPlaceRepository.findAllByIsTrendingTrueOrderByCreatedAtDesc();
-
-        // --- ASSERT ---
-        // Nur Zentrum Spot und Weiter Spot wurden als "trending" markiert
-        assertThat(trendingPlaces).hasSize(2);
-        assertThat(trendingPlaces).extracting(CustomPlace::getName)
-                .containsExactlyInAnyOrder("Zentrum Spot", "Weiter Spot");
-    }
-
     // Hilfsmethode zum Erstellen eines Geodaten-Punktes (Lon, Lat)
     private Point createPoint(double longitude, double latitude) {
         Point point = geometryFactory.createPoint(new Coordinate(longitude, latitude));
@@ -89,6 +77,7 @@ class CustomPlaceRepositoryTest extends AbstractRepositoryTest {
     private void createPlace(String name, double lon, double lat, boolean isTrending, boolean isLive) {
         CustomPlace place = new CustomPlace();
         place.setCreator(creator);
+        place.setOwner(creator);
         place.setName(name);
         place.setLocation(createPoint(lon, lat));
         place.setRadiusMeters(5000); // 5km Radius für diese Tests

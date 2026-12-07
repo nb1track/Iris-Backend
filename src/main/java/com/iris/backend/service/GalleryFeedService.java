@@ -5,12 +5,13 @@ import com.iris.backend.dto.feed.GalleryFeedItemDTO;
 import com.iris.backend.dto.feed.GalleryPlaceType;
 import com.iris.backend.model.CustomPlace;
 import com.iris.backend.model.GooglePlace;
-import com.iris.backend.model.Photo;
 import com.iris.backend.model.User;
 import com.iris.backend.model.enums.PhotoVisibility;
+import com.iris.backend.model.enums.PlaceAccessType;
 import com.iris.backend.repository.CustomPlaceRepository;
 import com.iris.backend.repository.GooglePlaceRepository;
 import com.iris.backend.repository.PhotoRepository;
+import com.iris.backend.repository.PhotoRepository.SpotStats;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
@@ -19,11 +20,13 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.OffsetDateTime;
+import java.time.ZoneOffset;
 import java.util.Comparator;
 import java.util.List;
-import java.util.Optional;
+import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
+import java.util.function.Function;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
@@ -43,6 +46,7 @@ public class GalleryFeedService {
 
     // NEU: Kein @Value mehr hier oben! Das Feld ist jetzt final.
     private final String photosBucketName;
+    private final String profileImagesBucketName;
 
     public record AggregatedPhotoInfo(long count, String coverImageUrl, OffsetDateTime newestPhotoTimestamp) {
         public static final AggregatedPhotoInfo EMPTY = new AggregatedPhotoInfo(0, null, null);
@@ -54,13 +58,15 @@ public class GalleryFeedService {
                               PhotoRepository photoRepository,
                               GcsStorageService gcsStorageService,
                               @Lazy GoogleApiService googleApiService, // <-- Bricht versteckte Zyklen auf!
-                              @Value("${gcs.bucket.photos.name}") String photosBucketName) { // <-- Wert wird hier übergeben
+                              @Value("${gcs.bucket.photos.name}") String photosBucketName,
+                              @Value("${gcs.bucket.profile-images.name}") String profileImagesBucketName) {
         this.customPlaceRepository = customPlaceRepository;
         this.googlePlaceRepository = googlePlaceRepository;
         this.photoRepository = photoRepository;
         this.gcsStorageService = gcsStorageService;
         this.googleApiService = googleApiService;
         this.photosBucketName = photosBucketName;
+        this.profileImagesBucketName = profileImagesBucketName;
     }
 
     @Transactional(readOnly = false)
@@ -80,7 +86,7 @@ public class GalleryFeedService {
 
         Stream<GalleryFeedItemDTO> combinedStream = Stream.concat(
                 googlePlaceDTOs.stream(),
-                customPlaces.stream().map(place -> convertToFeedItem(place, false,false))
+                toSpotItems(customPlaces, false, false).stream()
         );
 
         return combinedStream
@@ -89,23 +95,17 @@ public class GalleryFeedService {
     }
 
     public List<GalleryFeedItemDTO> getTrendingSpots() {
-        return customPlaceRepository.findAllByIsTrendingTrueOrderByCreatedAtDesc()
-                .stream()
-                .map(place -> convertToFeedItem(place, true, false))
-                .filter(item -> item.photoCount() > 0)
-                .collect(Collectors.toList());
+        OffsetDateTime now = OffsetDateTime.now();
+        return toSpotItems(customPlaceRepository.findTrending(now, now.minusHours(48)), false, true);
     }
 
     public List<GalleryFeedItemDTO> getMyCreatedSpots(User currentUser) {
-        return customPlaceRepository.findAllByCreatorOrderByCreatedAtDesc(currentUser)
-                .stream()
-                .map(place -> convertToFeedItem(place, true, true))
-                .collect(Collectors.toList());
+        return toSpotItems(customPlaceRepository.findAllByOwnerOrderByCreatedAtDesc(currentUser), true, false);
     }
 
     private GalleryFeedItemDTO convertToFeedItem(GooglePlace place, boolean loadPhotoInfo) {
         AggregatedPhotoInfo photoInfo = loadPhotoInfo
-                ? getAggregatedPhotoInfo(place.getId(), null, false)
+                ? getAggregatedPhotoInfo(place.getId())
                 : AggregatedPhotoInfo.EMPTY;
 
         // NEU: Zähle Uploader für Google Place
@@ -132,106 +132,71 @@ public class GalleryFeedService {
         );
     }
 
-    private GalleryFeedItemDTO convertToFeedItem(CustomPlace place, boolean loadPhotoInfo, boolean isOwnerMode) {
-        String coverUrl = null;
-        long photoCount = 0;
-        OffsetDateTime newestTimestamp = null;
-
-        if (place.getCoverImageUrl() != null && !place.getCoverImageUrl().isBlank()) {
-            coverUrl = gcsStorageService.generateSignedUrl(
-                    photosBucketName,
-                    place.getCoverImageUrl(),
-                    60,
-                    TimeUnit.MINUTES
-            );
+    /** Lädt die Foto-Zahlen aller Spots in einer einzigen Abfrage. */
+    private List<GalleryFeedItemDTO> toSpotItems(List<CustomPlace> places, boolean includePrivate, boolean trending) {
+        if (places.isEmpty()) {
+            return List.of();
         }
+        Map<UUID, SpotStats> stats = photoRepository
+                .findSpotStats(places.stream().map(CustomPlace::getId).toList(), includePrivate).stream()
+                .collect(Collectors.toMap(SpotStats::getPlaceId, Function.identity()));
+        return places.stream().map(place -> toSpotItem(place, stats.get(place.getId()), trending)).toList();
+    }
 
-        if (loadPhotoInfo) {
-            AggregatedPhotoInfo photoInfo = getAggregatedPhotoInfo(null, place.getId(), isOwnerMode);
-            photoCount = photoInfo.count();
-            newestTimestamp = photoInfo.newestPhotoTimestamp();
-
-            if (coverUrl == null) {
-                coverUrl = photoInfo.coverImageUrl();
-            }
+    private GalleryFeedItemDTO toSpotItem(CustomPlace place, SpotStats stats, boolean trending) {
+        String cover = place.getCoverImageUrl();
+        // Geschützte Spots zeigen nie ein Nutzerfoto als Cover
+        if ((cover == null || cover.isBlank()) && stats != null && place.getAccessType() == PlaceAccessType.PUBLIC) {
+            cover = stats.getCoverObjectName();
         }
-
-        // NEU: Zähle Uploader für Custom Place (Nutzt die PhotoRepository Methode)
-        long participantCount = photoRepository.countDistinctUploadersByCustomPlaceId(place.getId());
-
         User owner = place.getOwner();
-        UserDTO ownerDTO = new UserDTO(owner.getId(), owner.getUsername(), owner.getProfileImageUrl());
 
         return new GalleryFeedItemDTO(
                 GalleryPlaceType.IRIS_SPOT,
                 place.getName(),
                 place.getLocation().getY(),
                 place.getLocation().getX(),
-                coverUrl,
-                photoCount,
-                newestTimestamp,
+                sign(photosBucketName, cover),
+                stats == null ? 0 : stats.getPhotoCount(),
+                stats == null || stats.getNewestPhotoTimestamp() == null
+                        ? null : stats.getNewestPhotoTimestamp().atOffset(ZoneOffset.UTC),
                 null,
                 place.getId(),
                 null,
                 place.getRadiusMeters(),
                 place.getAccessType().name(),
-                place.isTrending(),
-                place.isLive(),
+                trending || place.isTrending(),
+                place.isLiveNow(),
                 place.getExpiresAt(),
-                participantCount,
-                ownerDTO
+                stats == null ? 0 : stats.getParticipantCount(),
+                new UserDTO(owner.getId(), owner.getUsername(), sign(profileImagesBucketName, owner.getProfileImageUrl()))
         );
     }
 
-    private AggregatedPhotoInfo getAggregatedPhotoInfo(Long googlePlaceId, UUID customPlaceId, boolean includePrivate) {
-        long count;
+    private String sign(String bucket, String objectName) {
+        return objectName == null ? null : gcsStorageService.generateSignedUrl(bucket, objectName, 60, TimeUnit.MINUTES);
+    }
+
+    private AggregatedPhotoInfo getAggregatedPhotoInfo(Long googlePlaceId) {
         OffsetDateTime now = OffsetDateTime.now();
-
-        if (googlePlaceId != null) {
-            count = photoRepository.countByGooglePlaceIdAndVisibilityAndExpiresAtAfter(
-                    googlePlaceId, PhotoVisibility.PUBLIC, now
-            );
-        } else {
-            if (includePrivate) {
-                count = photoRepository.countByCustomPlaceIdAndExpiresAtAfter(customPlaceId, now);
-            } else {
-                count = photoRepository.countByCustomPlaceIdAndVisibilityAndExpiresAtAfter(
-                        customPlaceId, PhotoVisibility.PUBLIC, now
-                );
-            }
-        }
-
+        long count = photoRepository.countByGooglePlaceIdAndVisibilityAndExpiresAtAfter(
+                googlePlaceId, PhotoVisibility.PUBLIC, now);
         if (count == 0) {
             return AggregatedPhotoInfo.EMPTY;
         }
-
-        Optional<Photo> coverPhotoOpt;
-        if (googlePlaceId != null) {
-            coverPhotoOpt = photoRepository.findFirstByGooglePlaceIdAndVisibilityAndExpiresAtAfterOrderByUploadedAtDesc(
-                    googlePlaceId, PhotoVisibility.PUBLIC, now);
-        } else {
-            coverPhotoOpt = photoRepository.findFirstByCustomPlaceIdAndVisibilityAndExpiresAtAfterOrderByUploadedAtDesc(
-                    customPlaceId, PhotoVisibility.PUBLIC, now);
-        }
-
-        String signedUrl = null;
-        OffsetDateTime uploadedAt = null;
-
-        if (coverPhotoOpt.isPresent()) {
-            Photo coverPhoto = coverPhotoOpt.get();
-            uploadedAt = coverPhoto.getUploadedAt();
-            String objectName = coverPhoto.getStorageUrl();
-            if (coverPhoto.getStorageUrl().contains("/")) {
-                objectName = coverPhoto.getStorageUrl().substring(coverPhoto.getStorageUrl().lastIndexOf('/') + 1);
-            }
-            signedUrl = gcsStorageService.generateSignedUrl(photosBucketName, objectName, 15, TimeUnit.MINUTES);
-        }
-
-        return new AggregatedPhotoInfo(count, signedUrl, uploadedAt);
+        return photoRepository.findFirstByGooglePlaceIdAndVisibilityAndExpiresAtAfterOrderByUploadedAtDesc(
+                        googlePlaceId, PhotoVisibility.PUBLIC, now)
+                .map(photo -> new AggregatedPhotoInfo(
+                        count,
+                        gcsStorageService.generateSignedUrl(photosBucketName,
+                                photo.getStorageUrl().substring(photo.getStorageUrl().lastIndexOf('/') + 1),
+                                15, TimeUnit.MINUTES),
+                        photo.getUploadedAt()))
+                .orElse(AggregatedPhotoInfo.EMPTY);
     }
 
-    public GalleryFeedItemDTO getFeedItemForPlace(CustomPlace place, boolean loadPhotoInfo) {
-        return convertToFeedItem(place, loadPhotoInfo, true);
+    public GalleryFeedItemDTO getFeedItemForPlace(CustomPlace place) {
+        return toSpotItems(List.of(place), true, false).get(0);
     }
 
     public GalleryFeedItemDTO getFeedItemForPlace(GooglePlace place, boolean loadPhotoInfo) {

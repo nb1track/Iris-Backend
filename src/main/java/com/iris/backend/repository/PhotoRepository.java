@@ -1,8 +1,8 @@
 package com.iris.backend.repository;
 
-import com.iris.backend.model.CustomPlace;
 import com.iris.backend.model.Photo;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
@@ -174,22 +174,64 @@ ORDER BY ph.uploaded_at DESC
 
     List<Photo> findAllByUploader(User uploader);
 
-    @Query("SELECT DISTINCT p.uploader FROM Photo p WHERE p.customPlace = :customPlace")
-    List<User> findDistinctUploadersByCustomPlace(CustomPlace customPlace);
+    @Query("SELECT u FROM User u WHERE u.id IN (SELECT p.uploader.id FROM Photo p WHERE p.customPlace.id = :placeId) ORDER BY u.username")
+    List<User> findUploadersByCustomPlaceId(@Param("placeId") UUID placeId);
+
+    /**
+     * Foto-Zahlen für mehrere Spots in einer Abfrage. Spots ohne Fotos fehlen im Ergebnis.
+     * includePrivate: zählt auch Fotos nur für Freunde. Das Cover ist nie ein solches Foto.
+     */
+    @Query(value = """
+        SELECT custom_place_id AS placeId,
+               COUNT(DISTINCT uploader_id) AS participantCount,
+               COUNT(*) FILTER (WHERE active AND (visible OR :includePrivate)) AS photoCount,
+               MAX(uploaded_at) FILTER (WHERE active AND (visible OR :includePrivate)) AS newestPhotoTimestamp,
+               (ARRAY_AGG(storage_url ORDER BY uploaded_at DESC) FILTER (WHERE active AND visible))[1] AS coverObjectName
+        FROM (SELECT *, expires_at > NOW() AS active, visibility IN ('PUBLIC', 'VISIBLE_TO_ALL') AS visible
+              FROM photos WHERE custom_place_id IN (:placeIds)) ph
+        GROUP BY custom_place_id
+        """, nativeQuery = true)
+    List<SpotStats> findSpotStats(@Param("placeIds") List<UUID> placeIds, @Param("includePrivate") boolean includePrivate);
+
+    interface SpotStats {
+        UUID getPlaceId();
+        long getParticipantCount();
+        long getPhotoCount();
+        java.time.Instant getNewestPhotoTimestamp();
+        String getCoverObjectName();
+    }
+
+    @Modifying
+    @Query("UPDATE Photo p SET p.customPlace = null WHERE p.customPlace.id = :placeId")
+    void detachFromCustomPlace(@Param("placeId") UUID placeId);
+
+    /** Nicht abgelaufene Fotos einer Challenge, die dieser User sehen darf. Neueste zuerst. */
+    @Query("""
+        SELECT p FROM ChallengeCompletion c
+        JOIN c.photo p
+        JOIN FETCH p.uploader
+        LEFT JOIN FETCH p.customPlace
+        LEFT JOIN FETCH p.googlePlace
+        WHERE c.challenge.id = :challengeId
+          AND p.expiresAt > :now
+          AND (p.visibility IN ('PUBLIC', 'VISIBLE_TO_ALL')
+               OR p.uploader.id = :viewerId
+               OR EXISTS (SELECT 1 FROM Friendship f
+                          WHERE f.status = 'ACCEPTED'
+                            AND ((f.userOne.id = :viewerId AND f.userTwo.id = p.uploader.id)
+                              OR (f.userTwo.id = :viewerId AND f.userOne.id = p.uploader.id))))
+        ORDER BY p.uploadedAt DESC
+        """)
+    List<Photo> findVisibleChallengePhotos(@Param("challengeId") UUID challengeId,
+                                           @Param("viewerId") UUID viewerId,
+                                           @Param("now") OffsetDateTime now);
 
     @Query("SELECT DISTINCT p.uploader FROM Photo p WHERE p.googlePlace.id = :googlePlaceId")
     List<User> findDistinctUploadersByGooglePlaceId(@Param("googlePlaceId") Long googlePlaceId);
-    // NEU: Zählt wie viele verschiedene Benutzer (unique) ein Foto an diesem Custom Spot hochgeladen haben
-    @Query("SELECT COUNT(DISTINCT p.uploader) FROM Photo p WHERE p.customPlace.id = :customPlaceId")
-    long countDistinctUploadersByCustomPlaceId(@Param("customPlaceId") UUID customPlaceId);
-
     // NEU: Zählt wie viele verschiedene Benutzer (unique) ein Foto an diesem Google Spot hochgeladen haben
     @Query("SELECT COUNT(DISTINCT p.uploader) FROM Photo p WHERE p.googlePlace.id = :googlePlaceId")
     long countDistinctUploadersByGooglePlaceId(@Param("googlePlaceId") Long googlePlaceId);
     Optional<Photo> findFirstByGooglePlaceIdAndVisibilityAndExpiresAtAfterOrderByUploadedAtDesc(Long googlePlaceId, PhotoVisibility visibility, OffsetDateTime now);
     long countByGooglePlaceIdAndVisibilityAndExpiresAtAfter(Long googlePlaceId, PhotoVisibility visibility, OffsetDateTime now);
-    Optional<Photo> findFirstByCustomPlaceIdAndVisibilityAndExpiresAtAfterOrderByUploadedAtDesc(UUID customPlaceId, PhotoVisibility visibility, OffsetDateTime now);
-    long countByCustomPlaceIdAndVisibilityAndExpiresAtAfter(UUID customPlaceId, PhotoVisibility visibility, OffsetDateTime now);
 
-    long countByCustomPlaceIdAndExpiresAtAfter(UUID customPlaceId, OffsetDateTime now);
 }

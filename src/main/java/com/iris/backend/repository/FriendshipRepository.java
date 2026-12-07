@@ -9,6 +9,7 @@ import com.iris.backend.model.User;
 import com.iris.backend.model.enums.FriendshipStatus;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 
 @Repository
@@ -34,6 +35,13 @@ public interface FriendshipRepository extends JpaRepository<Friendship, UUID> {
         ORDER BY f.interactionScore DESC, f.lastInteractedAt DESC NULLS LAST, f.createdAt ASC
     """)
     List<Friendship> findFriendsSortedByInteraction(@Param("user") User user);
+
+    @Query("""
+        SELECT CASE WHEN f.userOne.id = :userId THEN f.userTwo.id ELSE f.userOne.id END
+        FROM Friendship f
+        WHERE (f.userOne.id = :userId OR f.userTwo.id = :userId) AND f.status = 'ACCEPTED'
+    """)
+    Set<UUID> findFriendIds(@Param("userId") UUID userId);
 
     // Hilfsmethode, um die Freundschaft zwischen zwei spezifischen Usern zu finden (für das Update)
     @Query("""

@@ -73,7 +73,7 @@ public interface HistoricalFeedRepository extends JpaRepository<com.iris.backend
                 cp.radius_meters,
                 cp.access_type,
                 cp.is_trending,
-                cp.is_live,
+                (cp.is_live OR COALESCE(cp.scheduled_live_at <= NOW(), FALSE)) AS is_live,
                 cp.expires_at,
                 cp.cover_image_url AS custom_cover_image,
                 -- NEU: Zählt die einzigartigen Uploader für diesen Custom Place
@@ -134,7 +134,10 @@ public interface HistoricalFeedRepository extends JpaRepository<com.iris.backend
             name,
             latitude,
             longitude,
-            COALESCE(custom_cover_image, latest_user_photo) AS coverImageUrl,
+            -- Geschützte Spots zeigen nie ein Nutzerfoto als Cover
+            CASE WHEN COALESCE(access_type, 'PUBLIC') = 'PUBLIC'
+                 THEN COALESCE(custom_cover_image, latest_user_photo)
+                 ELSE custom_cover_image END AS coverImageUrl,
             photo_count AS photoCount,
             newest_photo_timestamp::timestamptz AS newestPhotoTimestamp,
             CASE WHEN place_type = 'GOOGLE_POI' THEN place_id::bigint ELSE NULL END AS googlePlaceId,

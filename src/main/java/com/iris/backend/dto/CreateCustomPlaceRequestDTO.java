@@ -1,23 +1,21 @@
 package com.iris.backend.dto;
 
 import com.iris.backend.model.enums.PlaceAccessType;
-import jakarta.validation.constraints.Future;
-import jakarta.validation.constraints.Min;
-import jakarta.validation.constraints.NotBlank;
-import jakarta.validation.constraints.NotNull;
+import com.iris.backend.service.SpotPricing;
+import jakarta.validation.constraints.*;
 
 import java.time.OffsetDateTime;
 
 public record CreateCustomPlaceRequestDTO(
-        @NotBlank String name,
-        @NotNull Double latitude,
-        @NotNull Double longitude,
-        @NotNull @Min(10) Integer radiusMeters,
+        @NotBlank @Size(max = 100) String name,
+        @NotNull @DecimalMin("-90") @DecimalMax("90") Double latitude,
+        @NotNull @DecimalMin("-180") @DecimalMax("180") Double longitude,
+        @NotNull @Min(SpotPricing.MIN_RADIUS) @Max(SpotPricing.MAX_RADIUS) Integer radiusMeters,
         @NotNull PlaceAccessType accessType,
-        String accessKey, // Optional, für Passwort/QR
-        @NotNull Boolean isTrending,
+        @Size(max = 72) String accessKey, // Optional, für Passwort/QR
+        Boolean isTrending, // Trending Boost (kostenpflichtig), null = nein
         @NotNull Boolean isLive,
         OffsetDateTime scheduledLiveAt, // Optional
-        @NotNull @Future OffsetDateTime expiresAt,
+        @NotNull @Min(1) @Max(SpotPricing.MAX_DAYS) Integer durationDays, // ab Start des Spots
         Boolean challengesActivated
 ) {}

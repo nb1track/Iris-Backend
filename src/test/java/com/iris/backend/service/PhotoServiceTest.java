@@ -24,6 +24,7 @@ import java.util.UUID;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.*;
 
 @ExtendWith(MockitoExtension.class)
@@ -31,7 +32,7 @@ class PhotoServiceTest {
 
     @Mock private PhotoRepository photoRepository;
     @Mock private GooglePlaceRepository googlePlaceRepository;
-    @Mock private CustomPlaceRepository customPlaceRepository;
+    @Mock private SpotAccessService spotAccessService;
     @Mock private GcsStorageService gcsStorageService;
     @Mock private UserRepository userRepository;
     @Mock private FriendshipService friendshipService;
@@ -96,7 +97,7 @@ class PhotoServiceTest {
 
         CustomPlace mockCustomPlace = new CustomPlace();
         mockCustomPlace.setId(customPlaceId);
-        when(customPlaceRepository.findById(customPlaceId)).thenReturn(Optional.of(mockCustomPlace));
+        when(spotAccessService.requireUpload(eq(customPlaceId), eq(testUser), any())).thenReturn(mockCustomPlace);
 
         when(gcsStorageService.uploadPhoto(any(MultipartFile.class)))
                 .thenReturn("https://storage.fake.com/photo.jpg");
