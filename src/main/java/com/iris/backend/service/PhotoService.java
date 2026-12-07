@@ -37,6 +37,7 @@ public class PhotoService {
     private final UserRepository userRepository;
     private final FriendshipService friendshipService;
     private final SpotAccessService spotAccessService;
+    private final LocationHistoryService locationHistoryService;
     private final PhotoLikeRepository photoLikeRepository;
     private final GeometryFactory geometryFactory = new GeometryFactory(new PrecisionModel(), 4326);
     private final String photosBucketName;
@@ -56,6 +57,7 @@ public class PhotoService {
             //Services
             @Lazy FriendshipService friendshipService,
             SpotAccessService spotAccessService,
+            LocationHistoryService locationHistoryService,
             PhotoLikeRepository photoLikeRepository,
             FcmService fcmService,
             ObjectMapper objectMapper,
@@ -72,6 +74,7 @@ public class PhotoService {
         this.userRepository = userRepository;
         this.friendshipService = friendshipService;
         this.spotAccessService = spotAccessService;
+        this.locationHistoryService = locationHistoryService;
         this.photoLikeRepository = photoLikeRepository;
         this.fcmService = fcmService;
         this.objectMapper = objectMapper;
@@ -285,7 +288,8 @@ public class PhotoService {
      */
     @Transactional(readOnly = true)
     public List<PhotoResponseDTO> findHistoricalPhotosForGooglePlaceFromOthers(Long googlePlaceId, List<HistoricalPointDTO> history, User currentUser) {
-        if (history == null || history.isEmpty()) return List.of();
+        history = locationHistoryService.check(history, currentUser);
+        if (history.isEmpty()) return List.of();
         try {
             String historyJson = objectMapper.writeValueAsString(history);
             // Ruft die neue Repo-Methode mit excludeUserId auf
@@ -325,7 +329,8 @@ public class PhotoService {
     @Transactional(readOnly = true)
     public List<PhotoResponseDTO> findHistoricalPhotosForCustomPlaceFromOthers(UUID customPlaceId, List<HistoricalPointDTO> history, User currentUser) {
         spotAccessService.requireAccess(customPlaceId, currentUser);
-        if (history == null || history.isEmpty()) return List.of();
+        history = locationHistoryService.check(history, currentUser);
+        if (history.isEmpty()) return List.of();
         try {
             String historyJson = objectMapper.writeValueAsString(history);
             List<Photo> photos = photoRepository.findPhotosForCustomPlaceMatchingHistoricalBatchFromOthers(

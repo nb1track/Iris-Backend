@@ -3,11 +3,10 @@ package com.iris.backend.service;
 import com.iris.backend.dto.HistoricalPointDTO;
 import com.iris.backend.dto.UserDTO;
 import com.iris.backend.dto.feed.GalleryFeedItemDTO; // NEUER IMPORT
-// import com.iris.backend.dto.FeedPlaceDTO; // ALTER IMPORT ENTFERNT
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.iris.backend.repository.HistoricalFeedRepository; // NEUER IMPORT
-// import com.iris.backend.repository.FeedRepository; // ALTER IMPORT ENTFERNT
+import com.iris.backend.model.User;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -30,17 +29,23 @@ public class HistoricalFeedService {
     private final HistoricalFeedRepository historicalFeedRepository; // NEU
     private final ObjectMapper objectMapper;
     private final GcsStorageService gcsStorageService;
+    private final LocationHistoryService locationHistoryService;
     private final String photosBucketName;
+    private final String profileImagesBucketName;
 
     public HistoricalFeedService(
             HistoricalFeedRepository historicalFeedRepository, // NEU
             ObjectMapper objectMapper,
             GcsStorageService gcsStorageService,
-            @Value("${gcs.bucket.photos.name}") String photosBucketName) {
+            LocationHistoryService locationHistoryService,
+            @Value("${gcs.bucket.photos.name}") String photosBucketName,
+            @Value("${gcs.bucket.profile-images.name}") String profileImagesBucketName) {
         this.historicalFeedRepository = historicalFeedRepository;
         this.objectMapper = objectMapper;
         this.gcsStorageService = gcsStorageService;
+        this.locationHistoryService = locationHistoryService;
         this.photosBucketName = photosBucketName;
+        this.profileImagesBucketName = profileImagesBucketName;
     }
 
     /**
@@ -48,8 +53,9 @@ public class HistoricalFeedService {
      * Nutzt jetzt die neue, saubere Repository-Methode.
      */
     @Transactional(readOnly = true)
-    public List<GalleryFeedItemDTO> generateHistoricalFeed(List<HistoricalPointDTO> history) {
-        if (history == null || history.isEmpty()) {
+    public List<GalleryFeedItemDTO> generateHistoricalFeed(List<HistoricalPointDTO> rawHistory, User currentUser) {
+        List<HistoricalPointDTO> history = locationHistoryService.check(rawHistory, currentUser);
+        if (history.isEmpty()) {
             return List.of();
         }
 
@@ -63,7 +69,7 @@ public class HistoricalFeedService {
             // 2. Wandle Projektionen in DTOs um und generiere signierte URLs
             return results.stream()
                     .map(projection -> {
-                        String signedUrl = generateSignedUrl(projection.getCoverImageUrl());
+                        String signedUrl = generateSignedUrl(photosBucketName, projection.getCoverImageUrl());
 
                         OffsetDateTime newestPhotoTs = null;
                         if (projection.getNewestPhotoTimestamp() != null) {
@@ -80,7 +86,7 @@ public class HistoricalFeedService {
                             ownerDTO = new UserDTO(
                                     UUID.fromString(projection.getOwnerId()),
                                     projection.getOwnerUsername(),
-                                    projection.getOwnerProfileImageUrl()
+                                    generateSignedUrl(profileImagesBucketName, projection.getOwnerProfileImageUrl())
                             );
                         }
 
@@ -112,10 +118,7 @@ public class HistoricalFeedService {
         }
     }
 
-    // Hilfsmethode (unverändert)
-    private String generateSignedUrl(String objectName) {
-        if (objectName == null) return null;
-        // Annahme: objectName ist der GCS-Objektname, nicht die volle URL
-        return gcsStorageService.generateSignedUrl(photosBucketName, objectName, 12, TimeUnit.HOURS);
+    private String generateSignedUrl(String bucket, String objectName) {
+        return objectName == null ? null : gcsStorageService.generateSignedUrl(bucket, objectName, 60, TimeUnit.MINUTES);
     }
 }

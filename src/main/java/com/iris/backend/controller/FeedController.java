@@ -3,7 +3,10 @@ package com.iris.backend.controller;
 import com.iris.backend.dto.feed.GalleryFeedItemDTO;
 import com.iris.backend.dto.HistoricalSearchRequestDTO;
 import com.iris.backend.service.HistoricalFeedService;
+import com.iris.backend.model.User;
+import jakarta.validation.Valid;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -23,9 +26,10 @@ public class FeedController {
 
     @PostMapping("/historical")
     public ResponseEntity<List<GalleryFeedItemDTO>> getHistoricalFeed(
-                                                                       @RequestBody HistoricalSearchRequestDTO searchRequest) {
+            @RequestBody @Valid HistoricalSearchRequestDTO searchRequest,
+            @AuthenticationPrincipal User currentUser) {
 
-        List<GalleryFeedItemDTO> feed = historicalFeedService.generateHistoricalFeed(searchRequest.history());
+        List<GalleryFeedItemDTO> feed = historicalFeedService.generateHistoricalFeed(searchRequest.history(), currentUser);
         return ResponseEntity.ok(feed);
     }
 }

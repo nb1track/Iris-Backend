@@ -1,10 +1,13 @@
 package com.iris.backend.dto;
 
-import org.springframework.format.annotation.DateTimeFormat;
+import jakarta.validation.constraints.DecimalMax;
+import jakarta.validation.constraints.DecimalMin;
+import jakarta.validation.constraints.NotNull;
+
 import java.time.OffsetDateTime;
 
 public record HistoricalPointDTO(
-        double latitude,
-        double longitude,
-        @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME) OffsetDateTime timestamp
+        @NotNull @DecimalMin("-90") @DecimalMax("90") Double latitude,
+        @NotNull @DecimalMin("-180") @DecimalMax("180") Double longitude,
+        @NotNull OffsetDateTime timestamp
 ) {}

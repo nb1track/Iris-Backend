@@ -39,8 +39,8 @@ class PhotoRepositoryTest extends AbstractRepositoryTest {
         googlePlaceRepository.deleteAll();
         userRepository.deleteAll();
 
-        // 1. Feste Zeit in UTC
-        baseTime = OffsetDateTime.parse("2026-01-01T12:00:00Z");
+        // 1. Aktuelle Zeit, damit die Fotos nicht abgelaufen sind
+        baseTime = OffsetDateTime.now(ZoneOffset.UTC);
 
         // 2. User erstellen
         currentUser = new User();

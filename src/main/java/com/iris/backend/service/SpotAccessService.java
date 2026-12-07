@@ -151,9 +151,13 @@ public class SpotAccessService {
 
     /** Haversine. Point.distance() von JTS rechnet in Grad, nicht in Metern. */
     static double distanceMeters(Point a, Point b) {
-        double lat1 = Math.toRadians(a.getY()), lat2 = Math.toRadians(b.getY());
+        return distanceMeters(a.getY(), a.getX(), b.getY(), b.getX());
+    }
+
+    static double distanceMeters(double latA, double lonA, double latB, double lonB) {
+        double lat1 = Math.toRadians(latA), lat2 = Math.toRadians(latB);
         double sinLat = Math.sin((lat2 - lat1) / 2);
-        double sinLon = Math.sin(Math.toRadians(b.getX() - a.getX()) / 2);
+        double sinLon = Math.sin(Math.toRadians(lonB - lonA) / 2);
         double h = sinLat * sinLat + Math.cos(lat1) * Math.cos(lat2) * sinLon * sinLon;
         return 2 * EARTH_RADIUS_METERS * Math.asin(Math.min(1, Math.sqrt(h)));
     }

@@ -43,6 +43,7 @@ JOIN
 WHERE
     ph.google_place_id = :googlePlaceId
     AND (ph.visibility = 'PUBLIC' OR ph.visibility = 'VISIBLE_TO_ALL')
+    AND ph.expires_at > NOW()
     AND ph.uploader_id != :excludeUserId  -- WICHTIG: Eigene Fotos ausschließen
     AND ph.uploaded_at BETWEEN (h."timestamp" - interval '5 hours') AND h."timestamp"
 ORDER BY ph.uploaded_at DESC
@@ -118,6 +119,7 @@ ORDER BY ph.uploaded_at DESC
         WHERE
             ph.custom_place_id = :customPlaceId
             AND (ph.visibility = 'PUBLIC' OR ph.visibility = 'VISIBLE_TO_ALL')
+            AND ph.expires_at > NOW()
             AND ph.uploader_id != :excludeUserId
             AND ph.uploaded_at BETWEEN (h."timestamp" - interval '5 hours') AND h."timestamp"
         ORDER BY ph.uploaded_at DESC

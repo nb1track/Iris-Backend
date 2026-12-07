@@ -9,6 +9,7 @@ import com.iris.backend.service.GoogleApiService;
 import com.iris.backend.service.PhotoService;
 import com.iris.backend.service.GalleryFeedService;
 
+import jakarta.validation.Valid;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
@@ -43,7 +44,7 @@ public class PlaceController {
     @PostMapping("/google-places/{placeId}/historical-photos")
     public ResponseEntity<List<PhotoResponseDTO>> getHistoricalPhotosForGooglePlaceFromOthers(
             @PathVariable Long placeId,
-            @RequestBody HistoricalSearchRequestDTO searchRequest,
+            @RequestBody @Valid HistoricalSearchRequestDTO searchRequest,
             @AuthenticationPrincipal User currentUser // User wird benötigt zum Ausschließen
     ) {
         List<PhotoResponseDTO> photos = photoService.findHistoricalPhotosForGooglePlaceFromOthers(
@@ -61,7 +62,7 @@ public class PlaceController {
     @PostMapping("/google-places/{placeId}/historical-photos/my-photos")
     public ResponseEntity<List<PhotoResponseDTO>> getMyHistoricalPhotosForGooglePlace(
             @PathVariable Long placeId,
-            @RequestBody HistoricalSearchRequestDTO searchRequest,
+            @RequestBody @Valid HistoricalSearchRequestDTO searchRequest,
             @AuthenticationPrincipal User currentUser
     ) {
         List<PhotoResponseDTO> photos = photoService.findHistoricalPhotosForGooglePlaceFromUser(
@@ -95,7 +96,7 @@ public class PlaceController {
     @PostMapping("/custom-places/{placeId}/historical-photos")
     public ResponseEntity<List<PhotoResponseDTO>> getHistoricalPhotosForCustomPlaceFromOthers(
             @PathVariable UUID placeId,
-            @RequestBody HistoricalSearchRequestDTO searchRequest,
+            @RequestBody @Valid HistoricalSearchRequestDTO searchRequest,
             @AuthenticationPrincipal User currentUser
     ) {
         List<PhotoResponseDTO> photos = photoService.findHistoricalPhotosForCustomPlaceFromOthers(
@@ -113,7 +114,7 @@ public class PlaceController {
     @PostMapping("/custom-places/{placeId}/historical-photos/my-photos")
     public ResponseEntity<List<PhotoResponseDTO>> getMyHistoricalPhotosForCustomPlace(
             @PathVariable UUID placeId,
-            @RequestBody HistoricalSearchRequestDTO searchRequest,
+            @RequestBody @Valid HistoricalSearchRequestDTO searchRequest,
             @AuthenticationPrincipal User currentUser
     ) {
         List<PhotoResponseDTO> photos = photoService.findHistoricalPhotosForCustomPlaceFromUser(
