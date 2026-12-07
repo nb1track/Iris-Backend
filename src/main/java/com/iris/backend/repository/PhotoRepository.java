@@ -195,12 +195,32 @@ ORDER BY ph.uploaded_at DESC
         """, nativeQuery = true)
     List<SpotStats> findSpotStats(@Param("placeIds") List<UUID> placeIds, @Param("includePrivate") boolean includePrivate);
 
-    interface SpotStats {
-        UUID getPlaceId();
+    /** Dasselbe für Google-Orte, immer ohne Fotos nur für Freunde. */
+    @Query(value = """
+        SELECT google_place_id AS placeId,
+               COUNT(DISTINCT uploader_id) AS participantCount,
+               COUNT(*) FILTER (WHERE active) AS photoCount,
+               MAX(uploaded_at) FILTER (WHERE active) AS newestPhotoTimestamp,
+               (ARRAY_AGG(storage_url ORDER BY uploaded_at DESC) FILTER (WHERE active))[1] AS coverObjectName
+        FROM (SELECT *, expires_at > NOW() AND visibility IN ('PUBLIC', 'VISIBLE_TO_ALL') AS active
+              FROM photos WHERE google_place_id IN (:placeIds)) ph
+        GROUP BY google_place_id
+        """, nativeQuery = true)
+    List<GooglePlaceStats> findGooglePlaceStats(@Param("placeIds") List<Long> placeIds);
+
+    interface PhotoStats {
         long getParticipantCount();
         long getPhotoCount();
         java.time.Instant getNewestPhotoTimestamp();
         String getCoverObjectName();
+    }
+
+    interface SpotStats extends PhotoStats {
+        UUID getPlaceId();
+    }
+
+    interface GooglePlaceStats extends PhotoStats {
+        Long getPlaceId();
     }
 
     @Modifying
@@ -230,10 +250,5 @@ ORDER BY ph.uploaded_at DESC
 
     @Query("SELECT DISTINCT p.uploader FROM Photo p WHERE p.googlePlace.id = :googlePlaceId")
     List<User> findDistinctUploadersByGooglePlaceId(@Param("googlePlaceId") Long googlePlaceId);
-    // NEU: Zählt wie viele verschiedene Benutzer (unique) ein Foto an diesem Google Spot hochgeladen haben
-    @Query("SELECT COUNT(DISTINCT p.uploader) FROM Photo p WHERE p.googlePlace.id = :googlePlaceId")
-    long countDistinctUploadersByGooglePlaceId(@Param("googlePlaceId") Long googlePlaceId);
-    Optional<Photo> findFirstByGooglePlaceIdAndVisibilityAndExpiresAtAfterOrderByUploadedAtDesc(Long googlePlaceId, PhotoVisibility visibility, OffsetDateTime now);
-    long countByGooglePlaceIdAndVisibilityAndExpiresAtAfter(Long googlePlaceId, PhotoVisibility visibility, OffsetDateTime now);
 
 }

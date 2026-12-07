@@ -5,6 +5,7 @@ import org.locationtech.jts.geom.Point;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
@@ -43,7 +44,11 @@ public interface UserRepository extends JpaRepository<User, UUID> {
         SELECT * FROM users u
         WHERE u.id != :currentUserId
         AND u.last_location IS NOT NULL
+        AND u.location_sharing
         AND ST_DWithin(u.last_location, ST_MakePoint(:longitude, :latitude), :radius, false)
+        AND NOT EXISTS (SELECT 1 FROM user_blocks b
+                        WHERE (b.blocker_id = u.id AND b.blocked_id = :currentUserId)
+                           OR (b.blocked_id = u.id AND b.blocker_id = :currentUserId))
         """, nativeQuery = true)
     List<User> findNearbyUsersByLocation(
             @Param("latitude") double latitude,
@@ -62,6 +67,15 @@ public interface UserRepository extends JpaRepository<User, UUID> {
      * @param pageable Das Pageable-Objekt, das Paginierungs- und Sortierinformationen enthält.
      * @return Eine Seite (Page) von User-Objekten.
      */
-    @Query("SELECT u FROM User u WHERE LOWER(u.username) LIKE LOWER(CONCAT('%', :query, '%')) AND u.id != :currentUserId")
+    @Query("SELECT u FROM User u WHERE LOWER(u.username) LIKE LOWER(CONCAT('%', :query, '%')) AND u.id != :currentUserId " +
+            "AND NOT EXISTS (SELECT 1 FROM UserBlock b WHERE (b.id.blockerId = u.id AND b.id.blockedId = :currentUserId) " +
+            "OR (b.id.blockedId = u.id AND b.id.blockerId = :currentUserId))")
     Page<User> searchUsers(@Param("query") String query, @Param("currentUserId") UUID currentUserId, Pageable pageable);
+
+    @Modifying
+    @Query("UPDATE User u SET u.locationSharing = :enabled WHERE u.id = :userId")
+    void setLocationSharing(@Param("userId") UUID userId, @Param("enabled") boolean enabled);
+
+    @Query("SELECT u.locationSharing FROM User u WHERE u.id = :userId")
+    boolean isLocationSharing(@Param("userId") UUID userId);
 }

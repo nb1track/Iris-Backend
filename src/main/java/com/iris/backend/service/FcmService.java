@@ -11,6 +11,7 @@ import org.springframework.stereotype.Service;
 
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 
 @Service
 @Profile("!test")
@@ -57,8 +58,8 @@ public class FcmService {
      * Sendet eine "Bitte-sende-mir-deinen-Standort"-Anfrage mit HOHER PRIORITÄT.
      */
     @Async
-    public void sendLocationRefreshRequest(List<String> friendTokens, String requesterFcmToken) {
-        if (friendTokens.isEmpty() || requesterFcmToken == null || requesterFcmToken.isBlank()) {
+    public void sendLocationRefreshRequest(List<String> friendTokens, UUID requesterId) {
+        if (friendTokens.isEmpty()) {
             return;
         }
 
@@ -79,7 +80,7 @@ public class FcmService {
         MulticastMessage message = MulticastMessage.builder()
                 .putAllData(Map.of(
                         "type", "REQUEST_LOCATION",
-                        "requesterFcmToken", requesterFcmToken
+                        "requesterId", requesterId.toString()
                 ))
                 .setAndroidConfig(androidConfig) // Hinzufügen
                 .setApnsConfig(apnsConfig)       // Hinzufügen
@@ -115,7 +116,7 @@ public class FcmService {
 
         try {
             String response = FirebaseMessaging.getInstance().send(message);
-            logger.info("Standort-Antwort von {} an {} gesendet: {}", friend.getUsername(), targetToken, response);
+            logger.info("Standort-Antwort von {} gesendet: {}", friend.getUsername(), response);
         } catch (FirebaseMessagingException e) {
             logger.error("Fehler beim Senden der Standort-Antwort", e);
         }
@@ -124,6 +125,7 @@ public class FcmService {
     /**
      * Sends a "ping" notification to a specific target user.
      */
+    @Async
     public void sendPingNotification(String targetToken, User sender, String senderProfileUrl) {
         if (targetToken == null || targetToken.isEmpty()) return;
 
@@ -149,6 +151,20 @@ public class FcmService {
             logger.info("Sent PING from {} to token ending in ...{}", sender.getUsername(), targetToken.substring(Math.max(0, targetToken.length() - 6)));
         } catch (FirebaseMessagingException e) {
             logger.error("Error sending Ping FCM", e);
+        }
+    }
+
+    /** type: FRIEND_REQUEST oder FRIEND_ACCEPTED */
+    @Async
+    public void sendFriendNotification(String targetToken, String type, User from) {
+        if (targetToken == null || targetToken.isBlank()) return;
+        try {
+            FirebaseMessaging.getInstance().send(Message.builder()
+                    .setToken(targetToken)
+                    .putAllData(Map.of("type", type, "userId", from.getId().toString(), "username", from.getUsername()))
+                    .build());
+        } catch (FirebaseMessagingException e) {
+            logger.error("Error sending {} FCM", type, e);
         }
     }
 }

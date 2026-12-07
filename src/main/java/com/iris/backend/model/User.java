@@ -58,6 +58,10 @@ public class User implements UserDetails {
     @Column(name = "fcm_token")
     private String fcmToken;
 
+    // Schalter: Dürfen Freunde (und Leute in der Nähe) meinen Standort sehen?
+    @Column(name = "location_sharing", nullable = false)
+    private boolean locationSharing = true;
+
     public User() {
     }
 

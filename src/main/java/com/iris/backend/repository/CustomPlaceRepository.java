@@ -9,6 +9,7 @@ import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
 
 import java.time.OffsetDateTime;
+import java.util.Collection;
 import java.util.List;
 import java.util.UUID;
 
@@ -52,4 +53,23 @@ public interface CustomPlaceRepository extends JpaRepository<CustomPlace, UUID> 
         LIMIT 20
         """)
     List<CustomPlace> findTrending(@Param("now") OffsetDateTime now, @Param("since") OffsetDateTime since);
+
+    @EntityGraph(attributePaths = "owner")
+    List<CustomPlace> findWithOwnerByIdIn(Collection<UUID> ids);
+
+    /** Welcher dieser User steht gerade an welchem laufenden Spot? */
+    @Query(value = """
+        SELECT u.id AS userId, cp.id AS placeId FROM users u
+        JOIN custom_places cp ON ST_DWithin(cp.location, u.last_location, 1000)
+                             AND ST_DWithin(cp.location, u.last_location, cp.radius_meters)
+        WHERE u.id IN (:userIds)
+          AND (cp.is_live OR cp.scheduled_live_at <= NOW())
+          AND cp.expires_at > NOW()
+        """, nativeQuery = true)
+    List<UserAtSpot> findUsersAtSpots(@Param("userIds") List<UUID> userIds);
+
+    interface UserAtSpot {
+        UUID getUserId();
+        UUID getPlaceId();
+    }
 }

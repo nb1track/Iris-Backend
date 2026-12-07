@@ -1,12 +1,15 @@
 package com.iris.backend.repository;
 
 import com.iris.backend.model.Friendship;
+import com.iris.backend.model.User;
+import com.iris.backend.model.enums.FriendshipStatus;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
-import com.iris.backend.model.User;
-import com.iris.backend.model.enums.FriendshipStatus;
+
+import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
@@ -15,26 +18,19 @@ import java.util.UUID;
 @Repository
 public interface FriendshipRepository extends JpaRepository<Friendship, UUID> {
 
-    // Diese Methode hattest du schon für die Freundesliste
     List<Friendship> findByUserOneAndStatusOrUserTwoAndStatus(User userOne, FriendshipStatus statusOne, User userTwo, FriendshipStatus statusTwo);
-
-    // Diese beiden Methoden sind NEU und werden für die offenen Anfragen gebraucht
-    List<Friendship> findByUserOneAndStatusAndActionUserNot(User userOne, FriendshipStatus status, User actionUser);
-    List<Friendship> findByUserTwoAndStatusAndActionUserNot(User userTwo, FriendshipStatus status, User actionUser);
 
     // Findet alle Freundschafts-Beziehungen für einen bestimmten User
     List<Friendship> findByUserOneOrUserTwo(User userOne, User userTwo);
 
-    // Diese Methode hattest du schon, um doppelte Anfragen zu verhindern
-    boolean existsByUserOneAndUserTwo(User userOne, User userTwo);
-
+    /** Alle Freunde in einer Abfrage; die, mit denen man am meisten zu tun hat, zuerst. */
     @Query("""
-        SELECT f FROM Friendship f 
-        WHERE (f.userOne = :user OR f.userTwo = :user) 
-          AND f.status = 'ACCEPTED' 
+        SELECT u FROM Friendship f
+        JOIN User u ON u.id = CASE WHEN f.userOne.id = :userId THEN f.userTwo.id ELSE f.userOne.id END
+        WHERE (f.userOne.id = :userId OR f.userTwo.id = :userId) AND f.status = 'ACCEPTED'
         ORDER BY f.interactionScore DESC, f.lastInteractedAt DESC NULLS LAST, f.createdAt ASC
     """)
-    List<Friendship> findFriendsSortedByInteraction(@Param("user") User user);
+    List<User> findFriends(@Param("userId") UUID userId);
 
     @Query("""
         SELECT CASE WHEN f.userOne.id = :userId THEN f.userTwo.id ELSE f.userOne.id END
@@ -43,7 +39,30 @@ public interface FriendshipRepository extends JpaRepository<Friendship, UUID> {
     """)
     Set<UUID> findFriendIds(@Param("userId") UUID userId);
 
-    // Hilfsmethode, um die Freundschaft zwischen zwei spezifischen Usern zu finden (für das Update)
+    /** Offene Anfragen an mich, samt Absender. */
+    @Query("""
+        SELECT f FROM Friendship f JOIN FETCH f.actionUser a
+        WHERE f.status = 'PENDING' AND a.id <> :userId AND (f.userOne.id = :userId OR f.userTwo.id = :userId)
+        ORDER BY f.createdAt DESC
+    """)
+    List<Friendship> findReceivedRequests(@Param("userId") UUID userId);
+
+    /** Offene Anfragen von mir, samt Empfänger. */
+    @Query("""
+        SELECT f FROM Friendship f JOIN FETCH f.userOne JOIN FETCH f.userTwo
+        WHERE f.status = 'PENDING' AND f.actionUser.id = :userId
+        ORDER BY f.createdAt DESC
+    """)
+    List<Friendship> findSentRequests(@Param("userId") UUID userId);
+
+    /** Beziehung zwischen zwei Usern, egal in welchem Status. */
+    @Query("""
+        SELECT f FROM Friendship f
+        WHERE (f.userOne.id = :a AND f.userTwo.id = :b) OR (f.userOne.id = :b AND f.userTwo.id = :a)
+    """)
+    Optional<Friendship> findBetween(@Param("a") UUID a, @Param("b") UUID b);
+
+    // Nur bestätigte Freundschaften
     @Query("""
         SELECT f FROM Friendship f 
         WHERE ((f.userOne = :userA AND f.userTwo = :userB) 
@@ -51,4 +70,8 @@ public interface FriendshipRepository extends JpaRepository<Friendship, UUID> {
           AND f.status = 'ACCEPTED'
     """)
     Optional<Friendship> findFriendshipBetweenUsers(@Param("userA") User userA, @Param("userB") User userB);
+
+    @Modifying
+    @Query("UPDATE Friendship f SET f.interactionScore = f.interactionScore + 1, f.lastInteractedAt = :now WHERE f.id = :id")
+    void addInteraction(@Param("id") UUID id, @Param("now") OffsetDateTime now);
 }

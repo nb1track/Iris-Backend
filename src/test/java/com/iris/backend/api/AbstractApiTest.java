@@ -87,7 +87,7 @@ abstract class AbstractApiTest {
 
     @BeforeEach
     void setUp() throws Exception {
-        jdbc.execute("TRUNCATE users, custom_place_access, custom_places, google_places, photos, photo_likes, friendships, "
+        jdbc.execute("TRUNCATE users, user_blocks, custom_place_access, custom_places, google_places, photos, photo_likes, friendships, "
                 + "challenge_definitions, custom_place_challenges, challenge_participants, challenge_completions CASCADE");
         anna = newUser("anna");
         ben = newUser("ben");

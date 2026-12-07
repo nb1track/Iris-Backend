@@ -38,11 +38,11 @@ public class Friendship {
     @GeneratedValue(strategy = GenerationType.AUTO)
     private UUID id;
 
-    @ManyToOne
+    @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "user_one_id", nullable = false)
     private User userOne;
 
-    @ManyToOne
+    @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "user_two_id", nullable = false)
     private User userTwo;
 
@@ -51,7 +51,7 @@ public class Friendship {
     private FriendshipStatus status;
 
     // Der User, der die Aktion ausgeführt hat (z.B. die Anfrage gesendet)
-    @ManyToOne
+    @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "action_user_id", nullable = false)
     private User actionUser;
 

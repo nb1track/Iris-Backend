@@ -5,6 +5,7 @@ import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.stereotype.Repository;
 import java.time.OffsetDateTime;
 import java.util.Optional;
+import java.util.UUID;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 import java.util.List;
@@ -67,4 +68,18 @@ public interface GooglePlaceRepository extends JpaRepository<GooglePlace, Long> 
             @Param("latitude") double latitude,
             @Param("longitude") double longitude
     );
+
+    /** Welcher dieser User steht gerade an welchem Ort? (1000 m = maximaler Radius, damit der Index greift) */
+    @Query(value = """
+        SELECT u.id AS userId, p.id AS placeId FROM users u
+        JOIN google_places p ON ST_DWithin(p.location, u.last_location, 1000)
+                            AND ST_DWithin(p.location, u.last_location, p.radius_meters)
+        WHERE u.id IN (:userIds)
+        """, nativeQuery = true)
+    List<UserAtGooglePlace> findUsersAtPlaces(@Param("userIds") List<UUID> userIds);
+
+    interface UserAtGooglePlace {
+        UUID getUserId();
+        Long getPlaceId();
+    }
 }

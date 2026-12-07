@@ -6,11 +6,12 @@ import com.iris.backend.dto.feed.GalleryPlaceType;
 import com.iris.backend.model.CustomPlace;
 import com.iris.backend.model.GooglePlace;
 import com.iris.backend.model.User;
-import com.iris.backend.model.enums.PhotoVisibility;
 import com.iris.backend.model.enums.PlaceAccessType;
 import com.iris.backend.repository.CustomPlaceRepository;
 import com.iris.backend.repository.GooglePlaceRepository;
 import com.iris.backend.repository.PhotoRepository;
+import com.iris.backend.repository.PhotoRepository.GooglePlaceStats;
+import com.iris.backend.repository.PhotoRepository.PhotoStats;
 import com.iris.backend.repository.PhotoRepository.SpotStats;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -48,10 +49,6 @@ public class GalleryFeedService {
     private final String photosBucketName;
     private final String profileImagesBucketName;
 
-    public record AggregatedPhotoInfo(long count, String coverImageUrl, OffsetDateTime newestPhotoTimestamp) {
-        public static final AggregatedPhotoInfo EMPTY = new AggregatedPhotoInfo(0, null, null);
-    }
-
     // NEU: Constructor Injection für ALLES
     public GalleryFeedService(CustomPlaceRepository customPlaceRepository,
                               GooglePlaceRepository googlePlaceRepository,
@@ -79,14 +76,12 @@ public class GalleryFeedService {
             logger.info("Keine lokalen Google Places gefunden. Rufe Google API für lat={}, lon={}", latitude, longitude);
             googlePlaceDTOs = googleApiService.findNearbyPlaces(latitude, longitude);
         } else {
-            googlePlaceDTOs = localGooglePlaces.stream()
-                    .map(place -> convertToFeedItem(place, false))
-                    .collect(Collectors.toList());
+            googlePlaceDTOs = toGoogleItems(localGooglePlaces);
         }
 
         Stream<GalleryFeedItemDTO> combinedStream = Stream.concat(
                 googlePlaceDTOs.stream(),
-                toSpotItems(customPlaces, false, false).stream()
+                toSpotItems(customPlaces).stream()
         );
 
         return combinedStream
@@ -103,22 +98,25 @@ public class GalleryFeedService {
         return toSpotItems(customPlaceRepository.findAllByOwnerOrderByCreatedAtDesc(currentUser), true, false);
     }
 
-    private GalleryFeedItemDTO convertToFeedItem(GooglePlace place, boolean loadPhotoInfo) {
-        AggregatedPhotoInfo photoInfo = loadPhotoInfo
-                ? getAggregatedPhotoInfo(place.getId())
-                : AggregatedPhotoInfo.EMPTY;
+    public List<GalleryFeedItemDTO> toGoogleItems(List<GooglePlace> places) {
+        if (places.isEmpty()) {
+            return List.of();
+        }
+        Map<Long, GooglePlaceStats> stats = photoRepository
+                .findGooglePlaceStats(places.stream().map(GooglePlace::getId).toList()).stream()
+                .collect(Collectors.toMap(GooglePlaceStats::getPlaceId, Function.identity()));
+        return places.stream().map(place -> toGoogleItem(place, stats.get(place.getId()))).toList();
+    }
 
-        // NEU: Zähle Uploader für Google Place
-        long participantCount = photoRepository.countDistinctUploadersByGooglePlaceId(place.getId());
-
+    private GalleryFeedItemDTO toGoogleItem(GooglePlace place, GooglePlaceStats stats) {
         return new GalleryFeedItemDTO(
                 GalleryPlaceType.GOOGLE_POI,
                 place.getName(),
                 place.getLocation().getY(),
                 place.getLocation().getX(),
-                photoInfo.coverImageUrl(),
-                photoInfo.count(),
-                photoInfo.newestPhotoTimestamp(),
+                stats == null ? null : sign(photosBucketName, stats.getCoverObjectName()),
+                stats == null ? 0 : stats.getPhotoCount(),
+                newest(stats),
                 place.getId(),
                 null,
                 place.getAddress(),
@@ -127,9 +125,18 @@ public class GalleryFeedService {
                 false,
                 true,
                 null,
-                participantCount,
+                stats == null ? 0L : stats.getParticipantCount(),
                 null
         );
+    }
+
+    public List<GalleryFeedItemDTO> toSpotItems(List<CustomPlace> places) {
+        return toSpotItems(places, false, false);
+    }
+
+    private static OffsetDateTime newest(PhotoStats stats) {
+        return stats == null || stats.getNewestPhotoTimestamp() == null
+                ? null : stats.getNewestPhotoTimestamp().atOffset(ZoneOffset.UTC);
     }
 
     /** Lädt die Foto-Zahlen aller Spots in einer einzigen Abfrage. */
@@ -158,8 +165,7 @@ public class GalleryFeedService {
                 place.getLocation().getX(),
                 sign(photosBucketName, cover),
                 stats == null ? 0 : stats.getPhotoCount(),
-                stats == null || stats.getNewestPhotoTimestamp() == null
-                        ? null : stats.getNewestPhotoTimestamp().atOffset(ZoneOffset.UTC),
+                newest(stats),
                 null,
                 place.getId(),
                 null,
@@ -177,29 +183,7 @@ public class GalleryFeedService {
         return objectName == null ? null : gcsStorageService.generateSignedUrl(bucket, objectName, 60, TimeUnit.MINUTES);
     }
 
-    private AggregatedPhotoInfo getAggregatedPhotoInfo(Long googlePlaceId) {
-        OffsetDateTime now = OffsetDateTime.now();
-        long count = photoRepository.countByGooglePlaceIdAndVisibilityAndExpiresAtAfter(
-                googlePlaceId, PhotoVisibility.PUBLIC, now);
-        if (count == 0) {
-            return AggregatedPhotoInfo.EMPTY;
-        }
-        return photoRepository.findFirstByGooglePlaceIdAndVisibilityAndExpiresAtAfterOrderByUploadedAtDesc(
-                        googlePlaceId, PhotoVisibility.PUBLIC, now)
-                .map(photo -> new AggregatedPhotoInfo(
-                        count,
-                        gcsStorageService.generateSignedUrl(photosBucketName,
-                                photo.getStorageUrl().substring(photo.getStorageUrl().lastIndexOf('/') + 1),
-                                15, TimeUnit.MINUTES),
-                        photo.getUploadedAt()))
-                .orElse(AggregatedPhotoInfo.EMPTY);
-    }
-
     public GalleryFeedItemDTO getFeedItemForPlace(CustomPlace place) {
         return toSpotItems(List.of(place), true, false).get(0);
-    }
-
-    public GalleryFeedItemDTO getFeedItemForPlace(GooglePlace place, boolean loadPhotoInfo) {
-        return convertToFeedItem(place, loadPhotoInfo);
     }
 }

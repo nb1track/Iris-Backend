@@ -11,9 +11,6 @@ import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
-import java.util.Map;
-import java.util.UUID;
-import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * Die App schickt ihren Standortverlauf selbst. Hier wird aussortiert, was nicht stimmen kann,
@@ -28,13 +25,15 @@ public class LocationHistoryService {
     private static final double MAX_METERS_PER_SECOND = 1200 / 3.6; // schneller als ein Linienflug
     private static final int MAX_REQUESTS_PER_MINUTE = 60;
 
-    // ponytail: zählt pro Server-Instanz; für ein globales Limit bräuchte es Redis o.ä.
-    private final Map<UUID, Integer> requests = new ConcurrentHashMap<>();
-    private long currentMinute;
+    private final RateLimiter rateLimiter;
+
+    public LocationHistoryService(RateLimiter rateLimiter) {
+        this.rateLimiter = rateLimiter;
+    }
 
     /** Gibt die glaubwürdigen Punkte zurück, nach Zeit sortiert. */
     public List<HistoricalPointDTO> check(List<HistoricalPointDTO> history, User user) {
-        limitRequests(user);
+        rateLimiter.check("history:" + user.getId(), MAX_REQUESTS_PER_MINUTE);
         if (history == null) {
             return List.of();
         }
@@ -65,18 +64,5 @@ public class LocationHistoryService {
         return seconds >= MIN_SECONDS_BETWEEN_POINTS
                 && SpotAccessService.distanceMeters(from.latitude(), from.longitude(), to.latitude(), to.longitude())
                 <= seconds * MAX_METERS_PER_SECOND;
-    }
-
-    private void limitRequests(User user) {
-        synchronized (this) {
-            long minute = System.currentTimeMillis() / 60_000;
-            if (minute != currentMinute) {
-                currentMinute = minute;
-                requests.clear();
-            }
-        }
-        if (requests.merge(user.getId(), 1, Integer::sum) > MAX_REQUESTS_PER_MINUTE) {
-            throw new ResponseStatusException(HttpStatus.TOO_MANY_REQUESTS, "Too many requests. Try again in a minute.");
-        }
     }
 }

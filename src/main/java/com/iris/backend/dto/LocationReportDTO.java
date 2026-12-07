@@ -1,14 +1,13 @@
 package com.iris.backend.dto;
 
-import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.DecimalMax;
+import jakarta.validation.constraints.DecimalMin;
 import jakarta.validation.constraints.NotNull;
 
-/**
- * DTO, das von einem Freundesgerät (z. B. User B) an das Backend gesendet wird,
- * als Antwort auf eine Standortanfrage von User A.
- */
+import java.util.UUID;
+
 public record LocationReportDTO(
-        @NotNull Double latitude,
-        @NotNull Double longitude,
-        @NotBlank String targetFcmToken // Das FCM-Token des ursprünglichen Anfragers (User A)
+        @NotNull @DecimalMin("-90") @DecimalMax("90") Double latitude,
+        @NotNull @DecimalMin("-180") @DecimalMax("180") Double longitude,
+        @NotNull UUID targetUserId // requesterId aus der Push-Nachricht REQUEST_LOCATION
 ) {}
