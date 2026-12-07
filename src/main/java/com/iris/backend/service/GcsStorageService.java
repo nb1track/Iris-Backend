@@ -42,12 +42,12 @@ public class GcsStorageService {
      * @throws IOException if an I/O error occurs.
      */
     public String uploadPhoto(MultipartFile file) throws IOException {
-        String objectName = UUID.randomUUID().toString() + "-" + file.getOriginalFilename();
-        BlobId blobId = BlobId.of(photosBucketName, objectName);
-        BlobInfo blobInfo = BlobInfo.newBuilder(blobId)
-                .setContentType(file.getContentType())
+        ImageCleaner.Image image = ImageCleaner.clean(file.getBytes()); // GPS-Daten raus, nur JPEG und PNG
+        String objectName = UUID.randomUUID() + image.extension();
+        BlobInfo blobInfo = BlobInfo.newBuilder(BlobId.of(photosBucketName, objectName))
+                .setContentType(image.contentType())
                 .build();
-        storage.create(blobInfo, file.getBytes());
+        storage.create(blobInfo, image.bytes());
         logger.info("Successfully uploaded photo {} to bucket {}", objectName, photosBucketName);
         return objectName; // WICHTIG: Nur den Objektnamen zurückgeben
     }

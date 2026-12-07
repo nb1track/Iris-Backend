@@ -102,7 +102,7 @@ class HistoricalFeedRepositoryTest extends AbstractRepositoryTest {
         );
 
         // --- EXECUTE ---
-        var feedItems = historicalFeedRepository.findHistoricalFeed(historyJson);
+        var feedItems = historicalFeedRepository.findHistoricalFeed(historyJson, java.util.UUID.randomUUID());
 
         // --- ASSERT ---
         assertThat(feedItems).hasSize(2);

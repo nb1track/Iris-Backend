@@ -7,10 +7,9 @@ import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
 import com.iris.backend.model.User;
-import com.iris.backend.model.enums.PhotoVisibility;
 import java.time.OffsetDateTime;
+import java.util.Collection;
 import java.util.List;
-import java.util.Optional;
 import java.util.UUID;
 
 @Repository
@@ -44,6 +43,9 @@ WHERE
     ph.google_place_id = :googlePlaceId
     AND (ph.visibility = 'PUBLIC' OR ph.visibility = 'VISIBLE_TO_ALL')
     AND ph.expires_at > NOW()
+    AND NOT EXISTS (SELECT 1 FROM user_blocks b
+                    WHERE (b.blocker_id = ph.uploader_id AND b.blocked_id = :excludeUserId)
+                       OR (b.blocked_id = ph.uploader_id AND b.blocker_id = :excludeUserId))
     AND ph.uploader_id != :excludeUserId  -- WICHTIG: Eigene Fotos ausschließen
     AND ph.uploaded_at BETWEEN (h."timestamp" - interval '5 hours') AND h."timestamp"
 ORDER BY ph.uploaded_at DESC
@@ -120,6 +122,9 @@ ORDER BY ph.uploaded_at DESC
             ph.custom_place_id = :customPlaceId
             AND (ph.visibility = 'PUBLIC' OR ph.visibility = 'VISIBLE_TO_ALL')
             AND ph.expires_at > NOW()
+            AND NOT EXISTS (SELECT 1 FROM user_blocks b
+                    WHERE (b.blocker_id = ph.uploader_id AND b.blocked_id = :excludeUserId)
+                       OR (b.blocked_id = ph.uploader_id AND b.blocker_id = :excludeUserId))
             AND ph.uploader_id != :excludeUserId
             AND ph.uploaded_at BETWEEN (h."timestamp" - interval '5 hours') AND h."timestamp"
         ORDER BY ph.uploaded_at DESC
@@ -167,12 +172,35 @@ ORDER BY ph.uploaded_at DESC
     );
 
     /**
-     * Findet alle Fotos für den Freunde-Feed.
-     * Das beinhaltet Fotos mit Visibility 'FRIENDS' UND 'VISIBLE_TO_ALL' (Hybrid).
-     * Fotos mit Visibility 'PUBLIC' (was jetzt "Nur Spot" bedeutet) werden hier NICHT geladen.
+     * Die Fotos, die dieser User sehen darf:
+     * eigene immer, an ihn als Freund gesendete immer (auch abgelaufene),
+     * am Ort sichtbare bis zum Ablauf, wenn er Zugang zum Ort hat und niemand den anderen blockiert.
      */
-    @Query("SELECT p FROM Photo p WHERE p.uploader IN :friends AND (p.visibility = 'FRIENDS' OR p.visibility = 'VISIBLE_TO_ALL') AND p.expiresAt > :now ORDER BY p.uploadedAt DESC")
-    List<Photo> findFriendsFeedPhotos(@Param("friends") List<User> friends, @Param("now") OffsetDateTime now);
+    @Query("""
+        SELECT p FROM Photo p
+        JOIN FETCH p.uploader
+        LEFT JOIN FETCH p.googlePlace g
+        LEFT JOIN FETCH p.customPlace c
+        WHERE p.id IN :ids
+          AND (p.uploader.id = :viewerId
+            OR (p.visibility <> 'PUBLIC'
+                AND EXISTS (SELECT 1 FROM Friendship f
+                        WHERE f.status = 'ACCEPTED'
+                          AND ((f.userOne.id = :viewerId AND f.userTwo.id = p.uploader.id)
+                            OR (f.userTwo.id = :viewerId AND f.userOne.id = p.uploader.id)))
+                AND (p.recipientsOnly = false OR :viewerId MEMBER OF p.recipientIds))
+            OR (p.visibility <> 'FRIENDS'
+                AND p.expiresAt > :now
+                AND (g.id IS NOT NULL
+                  OR c.accessType = 'PUBLIC'
+                  OR c.owner.id = :viewerId
+                  OR EXISTS (SELECT 1 FROM CustomPlaceAccess a
+                             WHERE a.id.customPlaceId = c.id AND a.id.userId = :viewerId AND a.status = 'GRANTED'))
+                AND NOT EXISTS (SELECT 1 FROM UserBlock b
+                                WHERE (b.id.blockerId = :viewerId AND b.id.blockedId = p.uploader.id)
+                                   OR (b.id.blockedId = :viewerId AND b.id.blockerId = p.uploader.id))))
+        """)
+    List<Photo> findVisible(@Param("ids") Collection<UUID> ids, @Param("viewerId") UUID viewerId, @Param("now") OffsetDateTime now);
 
     List<Photo> findAllByUploader(User uploader);
 
@@ -189,11 +217,13 @@ ORDER BY ph.uploaded_at DESC
                COUNT(*) FILTER (WHERE active AND (visible OR :includePrivate)) AS photoCount,
                MAX(uploaded_at) FILTER (WHERE active AND (visible OR :includePrivate)) AS newestPhotoTimestamp,
                (ARRAY_AGG(storage_url ORDER BY uploaded_at DESC) FILTER (WHERE active AND visible))[1] AS coverObjectName
-        FROM (SELECT *, expires_at > NOW() AS active, visibility IN ('PUBLIC', 'VISIBLE_TO_ALL') AS visible
-              FROM photos WHERE custom_place_id IN (:placeIds)) ph
+        FROM (SELECT p.*, p.expires_at > NOW() AND NOT EXISTS (SELECT 1 FROM user_blocks b
+                    WHERE (b.blocker_id = p.uploader_id AND b.blocked_id = :viewerId)
+                       OR (b.blocked_id = p.uploader_id AND b.blocker_id = :viewerId)) AS active, visibility IN ('PUBLIC', 'VISIBLE_TO_ALL') AS visible
+              FROM photos p WHERE custom_place_id IN (:placeIds)) ph
         GROUP BY custom_place_id
         """, nativeQuery = true)
-    List<SpotStats> findSpotStats(@Param("placeIds") List<UUID> placeIds, @Param("includePrivate") boolean includePrivate);
+    List<SpotStats> findSpotStats(@Param("placeIds") List<UUID> placeIds, @Param("includePrivate") boolean includePrivate, @Param("viewerId") UUID viewerId);
 
     /** Dasselbe für Google-Orte, immer ohne Fotos nur für Freunde. */
     @Query(value = """
@@ -202,11 +232,13 @@ ORDER BY ph.uploaded_at DESC
                COUNT(*) FILTER (WHERE active) AS photoCount,
                MAX(uploaded_at) FILTER (WHERE active) AS newestPhotoTimestamp,
                (ARRAY_AGG(storage_url ORDER BY uploaded_at DESC) FILTER (WHERE active))[1] AS coverObjectName
-        FROM (SELECT *, expires_at > NOW() AND visibility IN ('PUBLIC', 'VISIBLE_TO_ALL') AS active
-              FROM photos WHERE google_place_id IN (:placeIds)) ph
+        FROM (SELECT p.*, p.expires_at > NOW() AND NOT EXISTS (SELECT 1 FROM user_blocks b
+                    WHERE (b.blocker_id = p.uploader_id AND b.blocked_id = :viewerId)
+                       OR (b.blocked_id = p.uploader_id AND b.blocker_id = :viewerId)) AND visibility IN ('PUBLIC', 'VISIBLE_TO_ALL') AS active
+              FROM photos p WHERE google_place_id IN (:placeIds)) ph
         GROUP BY google_place_id
         """, nativeQuery = true)
-    List<GooglePlaceStats> findGooglePlaceStats(@Param("placeIds") List<Long> placeIds);
+    List<GooglePlaceStats> findGooglePlaceStats(@Param("placeIds") List<Long> placeIds, @Param("viewerId") UUID viewerId);
 
     interface PhotoStats {
         long getParticipantCount();
@@ -236,12 +268,17 @@ ORDER BY ph.uploaded_at DESC
         LEFT JOIN FETCH p.googlePlace
         WHERE c.challenge.id = :challengeId
           AND p.expiresAt > :now
-          AND (p.visibility IN ('PUBLIC', 'VISIBLE_TO_ALL')
-               OR p.uploader.id = :viewerId
-               OR EXISTS (SELECT 1 FROM Friendship f
-                          WHERE f.status = 'ACCEPTED'
-                            AND ((f.userOne.id = :viewerId AND f.userTwo.id = p.uploader.id)
-                              OR (f.userTwo.id = :viewerId AND f.userOne.id = p.uploader.id))))
+          AND (p.uploader.id = :viewerId
+            OR (p.visibility IN ('PUBLIC', 'VISIBLE_TO_ALL')
+                AND NOT EXISTS (SELECT 1 FROM UserBlock b
+                                WHERE (b.id.blockerId = :viewerId AND b.id.blockedId = p.uploader.id)
+                                   OR (b.id.blockedId = :viewerId AND b.id.blockerId = p.uploader.id)))
+            OR (p.visibility <> 'PUBLIC'
+                AND EXISTS (SELECT 1 FROM Friendship f
+                        WHERE f.status = 'ACCEPTED'
+                          AND ((f.userOne.id = :viewerId AND f.userTwo.id = p.uploader.id)
+                            OR (f.userTwo.id = :viewerId AND f.userOne.id = p.uploader.id)))
+                AND (p.recipientsOnly = false OR :viewerId MEMBER OF p.recipientIds)))
         ORDER BY p.uploadedAt DESC
         """)
     List<Photo> findVisibleChallengePhotos(@Param("challengeId") UUID challengeId,

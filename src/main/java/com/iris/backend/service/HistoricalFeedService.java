@@ -64,7 +64,7 @@ public class HistoricalFeedService {
 
             // 1. Rufe die neue, saubere Query auf
             List<HistoricalFeedRepository.GalleryFeedItemDTOProjection> results =
-                    historicalFeedRepository.findHistoricalFeed(historyJson);
+                    historicalFeedRepository.findHistoricalFeed(historyJson, currentUser.getId());
 
             // 2. Wandle Projektionen in DTOs um und generiere signierte URLs
             return results.stream()

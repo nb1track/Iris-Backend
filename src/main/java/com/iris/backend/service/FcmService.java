@@ -167,4 +167,18 @@ public class FcmService {
             logger.error("Error sending {} FCM", type, e);
         }
     }
+
+    @Async
+    public void sendPhotoLikedNotification(String targetToken, UUID photoId, User from) {
+        if (targetToken == null || targetToken.isBlank()) return;
+        try {
+            FirebaseMessaging.getInstance().send(Message.builder()
+                    .setToken(targetToken)
+                    .putAllData(Map.of("type", "PHOTO_LIKED", "photoId", photoId.toString(),
+                            "userId", from.getId().toString(), "username", from.getUsername()))
+                    .build());
+        } catch (FirebaseMessagingException e) {
+            logger.error("Error sending PHOTO_LIKED FCM", e);
+        }
+    }
 }

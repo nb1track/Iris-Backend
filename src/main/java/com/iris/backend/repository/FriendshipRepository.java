@@ -10,6 +10,7 @@ import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
 
 import java.time.OffsetDateTime;
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
@@ -74,4 +75,12 @@ public interface FriendshipRepository extends JpaRepository<Friendship, UUID> {
     @Modifying
     @Query("UPDATE Friendship f SET f.interactionScore = f.interactionScore + 1, f.lastInteractedAt = :now WHERE f.id = :id")
     void addInteraction(@Param("id") UUID id, @Param("now") OffsetDateTime now);
+
+    @Modifying
+    @Query("""
+        UPDATE Friendship f SET f.interactionScore = f.interactionScore + 1, f.lastInteractedAt = :now
+        WHERE f.status = 'ACCEPTED'
+          AND ((f.userOne.id = :userId AND f.userTwo.id IN :friendIds) OR (f.userTwo.id = :userId AND f.userOne.id IN :friendIds))
+    """)
+    void addInteractions(@Param("userId") UUID userId, @Param("friendIds") Collection<UUID> friendIds, @Param("now") OffsetDateTime now);
 }

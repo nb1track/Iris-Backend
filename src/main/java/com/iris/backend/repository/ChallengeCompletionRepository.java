@@ -24,6 +24,10 @@ public interface ChallengeCompletionRepository extends JpaRepository<ChallengeCo
     @Query("DELETE FROM ChallengeCompletion x WHERE x.challenge.id IN :challengeIds")
     void deleteByChallengeIds(@Param("challengeIds") List<UUID> challengeIds);
 
+    @Modifying
+    @Query("DELETE FROM ChallengeCompletion x WHERE x.photo.id = :photoId")
+    void deleteByPhoto(@Param("photoId") UUID photoId);
+
     interface FinishedCount {
         UUID getChallengeId();
         long getFinished();

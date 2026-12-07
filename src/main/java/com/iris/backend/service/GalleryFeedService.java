@@ -17,6 +17,8 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Lazy; // <-- WICHTIG: Neuer Import!
+import org.springframework.security.core.Authentication;
+import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -103,7 +105,7 @@ public class GalleryFeedService {
             return List.of();
         }
         Map<Long, GooglePlaceStats> stats = photoRepository
-                .findGooglePlaceStats(places.stream().map(GooglePlace::getId).toList()).stream()
+                .findGooglePlaceStats(places.stream().map(GooglePlace::getId).toList(), viewerId()).stream()
                 .collect(Collectors.toMap(GooglePlaceStats::getPlaceId, Function.identity()));
         return places.stream().map(place -> toGoogleItem(place, stats.get(place.getId()))).toList();
     }
@@ -134,6 +136,12 @@ public class GalleryFeedService {
         return toSpotItems(places, false, false);
     }
 
+    /** Der angemeldete User; Fotos von Blockierten zählen für ihn nicht. */
+    private static UUID viewerId() {
+        Authentication auth = SecurityContextHolder.getContext().getAuthentication();
+        return auth != null && auth.getPrincipal() instanceof User user ? user.getId() : new UUID(0, 0);
+    }
+
     private static OffsetDateTime newest(PhotoStats stats) {
         return stats == null || stats.getNewestPhotoTimestamp() == null
                 ? null : stats.getNewestPhotoTimestamp().atOffset(ZoneOffset.UTC);
@@ -145,7 +153,7 @@ public class GalleryFeedService {
             return List.of();
         }
         Map<UUID, SpotStats> stats = photoRepository
-                .findSpotStats(places.stream().map(CustomPlace::getId).toList(), includePrivate).stream()
+                .findSpotStats(places.stream().map(CustomPlace::getId).toList(), includePrivate, viewerId()).stream()
                 .collect(Collectors.toMap(SpotStats::getPlaceId, Function.identity()));
         return places.stream().map(place -> toSpotItem(place, stats.get(place.getId()), trending)).toList();
     }

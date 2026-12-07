@@ -40,6 +40,9 @@ public interface HistoricalFeedRepository extends JpaRepository<com.iris.backend
             FROM photos ph
             WHERE ph.visibility IN ('PUBLIC', 'VISIBLE_TO_ALL')
               AND ph.expires_at > NOW()
+              AND NOT EXISTS (SELECT 1 FROM user_blocks b
+                    WHERE (b.blocker_id = ph.uploader_id AND b.blocked_id = :viewerId)
+                       OR (b.blocked_id = ph.uploader_id AND b.blocker_id = :viewerId))
               AND (EXISTS (SELECT 1 FROM visits v WHERE v.google_id = ph.google_place_id
                              AND ph.uploaded_at BETWEEN v.ts - interval '5 hours' AND v.ts)
                 OR EXISTS (SELECT 1 FROM visits v WHERE v.custom_id = ph.custom_place_id
@@ -76,7 +79,7 @@ public interface HistoricalFeedRepository extends JpaRepository<com.iris.backend
         LIMIT 100
     """, nativeQuery = true)
     List<GalleryFeedItemDTOProjection> findHistoricalFeed(
-            @Param("historyJson") String historyJson
+            @Param("historyJson") String historyJson, @Param("viewerId") UUID viewerId
     );
 
     interface GalleryFeedItemDTOProjection {

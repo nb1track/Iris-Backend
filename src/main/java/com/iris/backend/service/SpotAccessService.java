@@ -23,7 +23,7 @@ public class SpotAccessService {
 
     private static final BCryptPasswordEncoder ENCODER = new BCryptPasswordEncoder();
     private static final double EARTH_RADIUS_METERS = 6_371_000;
-    private static final double GPS_TOLERANCE_METERS = 50;
+    private static final double USER_RADIUS_METERS = 50;
 
     private final CustomPlaceRepository placeRepository;
     private final CustomPlaceAccessRepository accessRepository;
@@ -73,10 +73,15 @@ public class SpotAccessService {
     public CustomPlace requireUpload(UUID placeId, User user, Point photoLocation) {
         CustomPlace place = requireAccess(placeId, user);
         requireRunning(place);
-        if (distanceMeters(place.getLocation(), photoLocation) > place.getRadiusMeters() + GPS_TOLERANCE_METERS) {
+        requireOnSite(place.getLocation(), place.getRadiusMeters(), photoLocation);
+        return place;
+    }
+
+    /** Der Kreis des Orts (je nach Ort verschieden gross) und der kleine Kreis um den User müssen sich überschneiden. */
+    static void requireOnSite(Point place, double radiusMeters, Point user) {
+        if (distanceMeters(place, user) > radiusMeters + USER_RADIUS_METERS) {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, "You must be at the spot to upload a photo.");
         }
-        return place;
     }
 
     // --- Zugang erhalten und verwalten ---

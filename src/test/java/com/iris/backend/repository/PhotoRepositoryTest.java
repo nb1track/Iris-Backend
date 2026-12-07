@@ -98,42 +98,6 @@ class PhotoRepositoryTest extends AbstractRepositoryTest {
         assertThat(foundPhotos.get(0).getVisibility()).isEqualTo(PhotoVisibility.PUBLIC);
     }
 
-    @Test
-    void testFindFriendsFeedPhotos() {
-        // --- ARRANGE ---
-        OffsetDateTime now = OffsetDateTime.now(ZoneOffset.UTC);
-
-        // Foto 1: FRIENDS (gültig) -> FINDEN
-        createPhoto(otherUser, testPlace, now.minusHours(1), PhotoVisibility.FRIENDS);
-
-        // Foto 2: VISIBLE_TO_ALL (Hybrid, gültig) -> FINDEN
-        createPhoto(otherUser, testPlace, now.minusHours(1), PhotoVisibility.VISIBLE_TO_ALL);
-
-        // Foto 3: PUBLIC (nur für Map/Spot) -> IGNORIEREN
-        createPhoto(otherUser, testPlace, now.minusHours(1), PhotoVisibility.PUBLIC);
-
-        // Foto 4: FRIENDS, aber in der Vergangenheit abgelaufen! -> IGNORIEREN
-        Photo expiredPhoto = new Photo();
-        expiredPhoto.setUploader(otherUser);
-        expiredPhoto.setUploadedAt(now.minusDays(2));
-        expiredPhoto.setExpiresAt(now.minusDays(1)); // Gestern abgelaufen!
-        expiredPhoto.setVisibility(PhotoVisibility.FRIENDS);
-        expiredPhoto.setStorageUrl("expired.jpg");
-        expiredPhoto.setGooglePlace(testPlace);
-        expiredPhoto.setLocation(testPlace.getLocation());
-        photoRepository.saveAndFlush(expiredPhoto);
-
-        // --- EXECUTE ---
-        // Wir übergeben "otherUser" als Liste der Freunde des aktuellen Users
-        List<Photo> feedPhotos = photoRepository.findFriendsFeedPhotos(List.of(otherUser), now);
-
-        // --- ASSERT ---
-        // Sollte exakt Foto 1 und Foto 2 finden.
-        assertThat(feedPhotos).hasSize(2);
-        assertThat(feedPhotos).extracting(Photo::getVisibility)
-                .containsExactlyInAnyOrder(PhotoVisibility.FRIENDS, PhotoVisibility.VISIBLE_TO_ALL);
-    }
-
     // --- HILFSMETHODEN ---
     private Point createPoint(double lon, double lat) {
         Point p = geometryFactory.createPoint(new Coordinate(lon, lat));
