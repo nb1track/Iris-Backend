@@ -1,46 +1,41 @@
 package com.iris.backend.service;
 
-import com.iris.backend.dto.ParticipantDTO;
-import com.iris.backend.dto.feed.GalleryFeedItemDTO;
-import com.iris.backend.dto.feed.GalleryPlaceType;
-import com.iris.backend.model.Friendship;
-import com.iris.backend.model.GooglePlace;
-import com.iris.backend.model.User;
-import com.iris.backend.model.enums.FriendshipStatus;
-import com.iris.backend.repository.FriendshipRepository;
-import com.iris.backend.repository.GooglePlaceRepository;
-import com.iris.backend.repository.PhotoRepository;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.google.maps.GeoApiContext;
 import com.google.maps.PlacesApi;
 import com.google.maps.model.LatLng;
-import com.google.maps.model.PlacesSearchResponse;
 import com.google.maps.model.PlacesSearchResult;
-import org.locationtech.jts.geom.Coordinate;
-import org.locationtech.jts.geom.GeometryFactory;
-import org.locationtech.jts.geom.PrecisionModel;
+import com.iris.backend.dto.ParticipantDTO;
+import com.iris.backend.dto.UserDTO;
+import com.iris.backend.model.User;
+import com.iris.backend.repository.FriendshipRepository;
+import com.iris.backend.repository.GooglePlaceRepository;
+import com.iris.backend.repository.PhotoRepository;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.beans.factory.annotation.Value;
+import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
+import org.springframework.web.server.ResponseStatusException;
 
+import java.time.OffsetDateTime;
 import java.util.*;
-import java.util.concurrent.TimeUnit;
-import java.util.stream.Collectors;
 
 @Service
 public class GoogleApiService {
 
     private static final Logger logger = LoggerFactory.getLogger(GoogleApiService.class);
+    private static final int SEARCH_RADIUS_METERS = 75; // 25 m Raster + 50 m Kreis um den User
+    private static final int SEARCHES_PER_MINUTE_AND_USER = 5; // jede Suche kostet Geld
+
     private final GeoApiContext geoApiContext;
     private final GooglePlaceRepository googlePlaceRepository;
     private final PhotoRepository photoRepository;
     private final FriendshipRepository friendshipRepository;
-    private final GcsStorageService gcsStorageService;
-    private final GeometryFactory geometryFactory = new GeometryFactory(new PrecisionModel(), 4326);
-
-    @Value("${gcs.bucket.profile-images.name}")
-    private String profileImagesBucketName;
+    private final UserService userService;
+    private final RateLimiter rateLimiter;
+    private final ObjectMapper objectMapper;
+    private final TransactionTemplate tx;
 
     // --- NEU: Regelwerk für Ortstypen ---
     private record PlaceRule(int radius, int importance) {}
@@ -76,127 +71,75 @@ public class GoogleApiService {
                             GooglePlaceRepository googlePlaceRepository,
                             PhotoRepository photoRepository,
                             FriendshipRepository friendshipRepository,
-                            GcsStorageService gcsStorageService) {
+                            UserService userService,
+                            RateLimiter rateLimiter,
+                            ObjectMapper objectMapper,
+                            TransactionTemplate tx) {
         this.geoApiContext = geoApiContext;
         this.googlePlaceRepository = googlePlaceRepository;
         this.photoRepository = photoRepository;
         this.friendshipRepository = friendshipRepository;
-        this.gcsStorageService = gcsStorageService;
+        this.userService = userService;
+        this.rateLimiter = rateLimiter;
+        this.objectMapper = objectMapper;
+        this.tx = tx;
     }
 
     /**
-     * KORREKTUR: Gibt jetzt List<GalleryFeedItemDTO> zurück
+     * Holt die Orte dieser Gegend von Google, höchstens alle 30 Tage.
+     * Klappt das nicht, arbeitet die App mit den gespeicherten Orten weiter.
      */
-    public List<GalleryFeedItemDTO> findNearbyPlaces(double latitude, double longitude) {
+    public void refreshArea(double latitude, double longitude, User user) {
+        if (googlePlaceRepository.wasFetchedRecently(latitude, longitude)
+                || !rateLimiter.tryAcquire("google:" + user.getId(), SEARCHES_PER_MINUTE_AND_USER)) {
+            return;
+        }
         try {
-            LatLng coords = new LatLng(latitude, longitude);
-            PlacesSearchResponse response = PlacesApi.nearbySearchQuery(geoApiContext, coords)
-                    .radius(50) // Radius für die API-Suche
-                    .await();
-
-            return Arrays.stream(response.results)
-                    .filter(googlePlace -> Collections.disjoint(Arrays.asList(googlePlace.types), UNINTERESTING_PLACE_TYPES))
-                    .map(this::saveOrUpdatePlaceFromPoi) // Gibt jetzt GalleryFeedItemDTO zurück
-                    .sorted(Comparator.comparing(GalleryFeedItemDTO::name)) // Sortiere nach Name (passend zu getTaggablePlaces)
-                    .collect(Collectors.toList());
-
+            List<Map<String, Object>> places = Arrays.stream(search(latitude, longitude))
+                    .filter(place -> Collections.disjoint(Arrays.asList(place.types), UNINTERESTING_PLACE_TYPES))
+                    .map(GoogleApiService::toRow)
+                    .toList();
+            String json = objectMapper.writeValueAsString(places);
+            tx.executeWithoutResult(status -> {
+                googlePlaceRepository.upsertAll(json);
+                googlePlaceRepository.markFetched(latitude, longitude);
+            });
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
         } catch (Exception e) {
-            logger.error("Error calling Google Places API for nearby search: {}", e.getMessage());
-            return List.of();
+            logger.error("Refreshing Google places failed: {}", e.getMessage());
         }
     }
 
-    /**
-     * KORREKTUR: Gibt jetzt GalleryFeedItemDTO zurück
-     */
-    private GalleryFeedItemDTO saveOrUpdatePlaceFromPoi(PlacesSearchResult placeResult) {
-        GooglePlace googlePlace = googlePlaceRepository.findByGooglePlaceId(placeResult.placeId).orElseGet(GooglePlace::new);
-        googlePlace.setGooglePlaceId(placeResult.placeId);
-        googlePlace.setName(placeResult.name);
-        googlePlace.setAddress(placeResult.vicinity);
-        googlePlace.setLocation(geometryFactory.createPoint(new Coordinate(placeResult.geometry.location.lng, placeResult.geometry.location.lat)));
-
-        // --- NEU: Wende unser Regelwerk an ---
-        PlaceRule rule = Arrays.stream(placeResult.types)
-                .map(PLACE_RULES::get)
-                .filter(Objects::nonNull)
-                .findFirst()
-                .orElse(DEFAULT_RULE);
-
-        googlePlace.setRadiusMeters(rule.radius());
-        googlePlace.setImportance(rule.importance());
-        // --- ENDE Regelwerk-Anwendung ---
-
-        GooglePlace savedGooglePlace = googlePlaceRepository.save(googlePlace);
-
-        // KORREKTUR: Wir geben jetzt ein GalleryFeedItemDTO zurück
-        return new GalleryFeedItemDTO(
-                GalleryPlaceType.GOOGLE_POI,
-                savedGooglePlace.getName(),
-                savedGooglePlace.getLocation().getY(), // latitude
-                savedGooglePlace.getLocation().getX(), // longitude
-                null, // coverImageUrl - nicht benötigt für taggable places
-                0,    // photoCount - nicht benötigt für taggable places
-                null, // newestPhotoTimestamp - nicht benötigt für taggable places
-                savedGooglePlace.getId(), // googlePlaceId (unsere interne Long ID)
-                null, // customPlaceId
-                savedGooglePlace.getAddress(),
-                savedGooglePlace.getRadiusMeters(),
-                null, // accessType
-                false, // isTrending
-                true,  // isLive (Google POIs sind immer "live")
-                null,  // expiresAt
-                0L,
-                null   // owner (nur für IRIS_SPOT)
-        );
+    /** Der eigentliche Aufruf bei Google; in Tests ersetzt. */
+    public PlacesSearchResult[] search(double latitude, double longitude) throws Exception {
+        return PlacesApi.nearbySearchQuery(geoApiContext, new LatLng(latitude, longitude))
+                .radius(SEARCH_RADIUS_METERS)
+                .await().results;
     }
 
-    /**
-     * NEU: Holt die Participants für einen Google Place.
-     * Analoge Logik zu CustomPlaceService.getParticipants, aber ohne Owner-Check.
-     */
-    @Transactional(readOnly = true)
+    private static Map<String, Object> toRow(PlacesSearchResult place) {
+        PlaceRule rule = Arrays.stream(place.types).map(PLACE_RULES::get).filter(Objects::nonNull).findFirst().orElse(DEFAULT_RULE);
+        Map<String, Object> row = new HashMap<>(); // Map.of erlaubt keine null-Adresse
+        row.put("id", place.placeId);
+        row.put("name", place.name);
+        row.put("address", place.vicinity);
+        row.put("latitude", place.geometry.location.lat);
+        row.put("longitude", place.geometry.location.lng);
+        row.put("radius", rule.radius());
+        row.put("importance", rule.importance());
+        return row;
+    }
+
+    /** Wer hier ein Foto hat, das noch läuft und das ich sehen darf. */
     public List<ParticipantDTO> getParticipants(Long placeId, User currentUser) {
-        // 1. Prüfen, ob der Ort existiert (optional, aber sauberer)
         if (!googlePlaceRepository.existsById(placeId)) {
-            throw new RuntimeException("Google Place not found with ID: " + placeId);
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Place not found.");
         }
-
-        // 2. Teilnehmer finden (alle User, die dort Fotos hochgeladen haben)
-        List<User> participants = photoRepository.findDistinctUploadersByGooglePlaceId(placeId);
-
-        // 3. Freundschaften des aktuellen Users laden
-        List<Friendship> friendships = friendshipRepository.findByUserOneAndStatusOrUserTwoAndStatus(
-                currentUser, FriendshipStatus.ACCEPTED,
-                currentUser, FriendshipStatus.ACCEPTED
-        );
-
-        Set<UUID> friendIds = friendships.stream()
-                .map(f -> f.getUserOne().getId().equals(currentUser.getId()) ? f.getUserTwo().getId() : f.getUserOne().getId())
-                .collect(Collectors.toSet());
-
-        // 4. In DTOs umwandeln (mit signierter URL und Freundschafts-Status)
-        return participants.stream()
-                .map(user -> {
-                    String signedProfileUrl = null;
-                    String objectName = user.getProfileImageUrl();
-
-                    if (objectName != null && !objectName.isBlank()) {
-                        signedProfileUrl = gcsStorageService.generateSignedUrl(
-                                profileImagesBucketName,
-                                objectName,
-                                15,
-                                TimeUnit.MINUTES
-                        );
-                    }
-
-                    boolean isFriend = friendIds.contains(user.getId());
-                    if (user.getId().equals(currentUser.getId())) {
-                        isFriend = false; // Man ist nicht mit sich selbst befreundet (für die UI Logik)
-                    }
-
-                    return new ParticipantDTO(user.getId(), user.getUsername(), signedProfileUrl, isFriend);
-                })
-                .collect(Collectors.toList());
+        Set<UUID> friendIds = friendshipRepository.findFriendIds(currentUser.getId());
+        return photoRepository.findGooglePlaceParticipants(placeId, currentUser.getId(), OffsetDateTime.now()).stream().map(user -> {
+            UserDTO profile = userService.getUserProfile(user);
+            return new ParticipantDTO(user.getId(), profile.username(), profile.profileImageUrl(), friendIds.contains(user.getId()));
+        }).toList();
     }
 }

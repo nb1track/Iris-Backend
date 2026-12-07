@@ -14,6 +14,7 @@ import org.locationtech.jts.geom.Coordinate;
 import org.locationtech.jts.geom.GeometryFactory;
 import org.locationtech.jts.geom.PrecisionModel;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.data.domain.Limit;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -32,6 +33,7 @@ public class PhotoService {
 
     private static final int MAX_UPLOADS = 10;
     private static final int MAX_BATCH = 200;
+    private static final int PAGE_SIZE = 50;
     private static final int DEFAULT_RADIUS_METERS = 100;
 
     private final PhotoRepository photoRepository;
@@ -227,6 +229,10 @@ public class PhotoService {
         if (ids.size() > MAX_BATCH) {
             throw badRequest("At most " + MAX_BATCH + " photos per request.");
         }
+        return loadVisible(ids, currentUser);
+    }
+
+    private List<PhotoResponseDTO> loadVisible(List<UUID> ids, User currentUser) {
         if (ids.isEmpty()) {
             return List.of();
         }
@@ -244,81 +250,48 @@ public class PhotoService {
         return photos.stream().map(photo -> toPhotoResponseDTO(photo, likes.getOrDefault(photo.getId(), 0))).toList();
     }
 
-    // === GOOGLE PLACES ===
-
-    /**
-     * Holt Fotos von ANDEREN (Public).
-     */
+    /** Was Freunde mir gesendet haben, neueste zuerst. Weiterblättern: before = timestamp des letzten Fotos. */
     @Transactional(readOnly = true)
-    public List<PhotoResponseDTO> findHistoricalPhotosForGooglePlaceFromOthers(Long googlePlaceId, List<HistoricalPointDTO> history, User currentUser) {
-        history = locationHistoryService.check(history, currentUser);
-        if (history.isEmpty()) return List.of();
-        try {
-            String historyJson = objectMapper.writeValueAsString(history);
-            // Ruft die neue Repo-Methode mit excludeUserId auf
-            List<Photo> photos = photoRepository.findPhotosForGooglePlaceMatchingHistoricalBatchFromOthers(
-                    googlePlaceId, historyJson, currentUser.getId()
-            );
-            return toPhotoResponseDTOs(photos);
-        } catch (JsonProcessingException e) {
-            throw new RuntimeException("Error processing historical photo data", e);
-        }
+    public List<PhotoResponseDTO> getFriendsPhotos(OffsetDateTime before, User currentUser) {
+        OffsetDateTime now = OffsetDateTime.now();
+        return toPhotoResponseDTOs(photoRepository.findFromFriends(
+                currentUser.getId(), now, before == null ? now.plusMinutes(1) : before, Limit.of(PAGE_SIZE)));
     }
 
-    /**
-     * Holt NUR MEINE Fotos.
-     */
+    // --- Fotos an einem Ort ---
+
     @Transactional(readOnly = true)
-    public List<PhotoResponseDTO> findHistoricalPhotosForGooglePlaceFromUser(Long googlePlaceId, List<HistoricalPointDTO> history, User currentUser) {
-        if (history == null || history.isEmpty()) return List.of();
-        try {
-            String historyJson = objectMapper.writeValueAsString(history);
-            // Ruft die neue Repo-Methode mit targetUserId auf
-            List<Photo> photos = photoRepository.findPhotosForGooglePlaceMatchingHistoricalBatchFromUser(
-                    googlePlaceId, historyJson, currentUser.getId()
-            );
-            return toPhotoResponseDTOs(photos);
-        } catch (JsonProcessingException e) {
-            throw new RuntimeException("Error processing historical photo data", e);
-        }
+    public List<PhotoResponseDTO> getGooglePlacePhotos(Long placeId, List<HistoricalPointDTO> history, User currentUser) {
+        return getSeenPhotos(history, currentUser,
+                json -> photoRepository.findIdsSeenAtGooglePlace(placeId, json, currentUser.getId()));
     }
 
-
-    // === CUSTOM PLACES ===
-
-    /**
-     * Holt Fotos von ANDEREN (Public) für Custom Places.
-     */
     @Transactional(readOnly = true)
-    public List<PhotoResponseDTO> findHistoricalPhotosForCustomPlaceFromOthers(UUID customPlaceId, List<HistoricalPointDTO> history, User currentUser) {
-        spotAccessService.requireAccess(customPlaceId, currentUser);
-        history = locationHistoryService.check(history, currentUser);
-        if (history.isEmpty()) return List.of();
-        try {
-            String historyJson = objectMapper.writeValueAsString(history);
-            List<Photo> photos = photoRepository.findPhotosForCustomPlaceMatchingHistoricalBatchFromOthers(
-                    customPlaceId, historyJson, currentUser.getId()
-            );
-            return toPhotoResponseDTOs(photos);
-        } catch (JsonProcessingException e) {
-            throw new RuntimeException("Error processing historical photo data", e);
-        }
+    public List<PhotoResponseDTO> getCustomPlacePhotos(UUID placeId, List<HistoricalPointDTO> history, User currentUser) {
+        spotAccessService.requireAccess(placeId, currentUser);
+        return getSeenPhotos(history, currentUser,
+                json -> photoRepository.findIdsSeenAtCustomPlace(placeId, json, currentUser.getId()));
     }
 
-    /**
-     * Holt NUR MEINE Fotos für Custom Places.
-     */
     @Transactional(readOnly = true)
-    public List<PhotoResponseDTO> findHistoricalPhotosForCustomPlaceFromUser(UUID customPlaceId, List<HistoricalPointDTO> history, User currentUser) {
-        if (history == null || history.isEmpty()) return List.of();
+    public List<PhotoResponseDTO> getMyGooglePlacePhotos(Long placeId, User currentUser) {
+        return toPhotoResponseDTOs(photoRepository.findByUploaderIdAndGooglePlaceIdOrderByUploadedAtDesc(currentUser.getId(), placeId));
+    }
+
+    @Transactional(readOnly = true)
+    public List<PhotoResponseDTO> getMyCustomPlacePhotos(UUID placeId, User currentUser) {
+        return toPhotoResponseDTOs(photoRepository.findByUploaderIdAndCustomPlaceIdOrderByUploadedAtDesc(currentUser.getId(), placeId));
+    }
+
+    private List<PhotoResponseDTO> getSeenPhotos(List<HistoricalPointDTO> rawHistory, User currentUser, Function<String, List<UUID>> findIds) {
+        List<HistoricalPointDTO> history = locationHistoryService.check(rawHistory, currentUser);
+        if (history.isEmpty()) {
+            return List.of();
+        }
         try {
-            String historyJson = objectMapper.writeValueAsString(history);
-            List<Photo> photos = photoRepository.findPhotosForCustomPlaceMatchingHistoricalBatchFromUser(
-                    customPlaceId, historyJson, currentUser.getId()
-            );
-            return toPhotoResponseDTOs(photos);
+            return loadVisible(findIds.apply(objectMapper.writeValueAsString(history)), currentUser);
         } catch (JsonProcessingException e) {
-            throw new RuntimeException("Error processing historical photo data", e);
+            throw new IllegalStateException(e);
         }
     }
 

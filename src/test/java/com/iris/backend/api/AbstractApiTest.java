@@ -22,6 +22,11 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.mock.mockito.MockBean;
+import org.springframework.boot.test.mock.mockito.SpyBean;
+import com.google.maps.model.PlacesSearchResult;
+import com.iris.backend.service.GoogleApiService;
+import static org.mockito.ArgumentMatchers.anyDouble;
+import static org.mockito.Mockito.doReturn;
 import org.springframework.http.HttpMethod;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.mock.web.MockMultipartFile;
@@ -82,16 +87,18 @@ abstract class AbstractApiTest {
     @Autowired ChallengeParticipantRepository participants;
     @MockBean GcsStorageService gcs;
     @MockBean FcmService fcm;
+    @SpyBean GoogleApiService googleApi;
 
     User anna, ben, cleo;
 
     @BeforeEach
     void setUp() throws Exception {
-        jdbc.execute("TRUNCATE users, user_blocks, custom_place_access, custom_places, google_places, photos, photo_likes, friendships, "
+        jdbc.execute("TRUNCATE google_area_fetches, users, user_blocks, custom_place_access, custom_places, google_places, photos, photo_likes, friendships, "
                 + "challenge_definitions, custom_place_challenges, challenge_participants, challenge_completions CASCADE");
         anna = newUser("anna");
         ben = newUser("ben");
         cleo = newUser("cleo");
+        doReturn(new PlacesSearchResult[0]).when(googleApi).search(anyDouble(), anyDouble());
         when(gcs.uploadPhoto(any())).thenReturn("new.jpg");
         when(gcs.generateSignedUrl(anyString(), anyString(), anyLong(), any()))
                 .thenAnswer(i -> "signed:" + i.getArgument(0) + "/" + i.getArgument(1));

@@ -15,7 +15,7 @@ public interface HistoricalFeedRepository extends JpaRepository<com.iris.backend
 
     /**
      * Orte, an denen man laut Verlauf war, mit den noch nicht abgelaufenen Fotos aus den 5 Stunden vor dem Besuch.
-     * Das ST_DWithin mit fixen 1000 m (= maximaler Radius eines Orts) ist nur da, damit der räumliche Index greift.
+     * Das ST_DWithin mit fixen 1050 m (= maximaler Radius eines Orts + 50 m Kreis um den User) ist nur da, damit der räumliche Index greift.
      */
     @Query(value = """
         WITH points AS (
@@ -25,11 +25,11 @@ public interface HistoricalFeedRepository extends JpaRepository<com.iris.backend
         visits AS (
             SELECT gp.id AS google_id, NULL::uuid AS custom_id, pt.ts
             FROM points pt JOIN google_places gp
-              ON ST_DWithin(gp.location, pt.geog, 1000) AND ST_DWithin(gp.location, pt.geog, gp.radius_meters)
+              ON ST_DWithin(gp.location, pt.geog, 1050) AND ST_DWithin(gp.location, pt.geog, COALESCE(gp.radius_meters, 100) + 50)
             UNION ALL
             SELECT NULL, cp.id, pt.ts
             FROM points pt JOIN custom_places cp
-              ON ST_DWithin(cp.location, pt.geog, 1000) AND ST_DWithin(cp.location, pt.geog, cp.radius_meters)
+              ON ST_DWithin(cp.location, pt.geog, 1050) AND ST_DWithin(cp.location, pt.geog, cp.radius_meters + 50)
             WHERE cp.is_live OR cp.scheduled_live_at <= NOW()
         ),
         seen AS (
@@ -67,7 +67,11 @@ public interface HistoricalFeedRepository extends JpaRepository<com.iris.backend
                TRUE AS isLive,
                cp.expires_at AS expiresAt,
                (SELECT COUNT(DISTINCT x.uploader_id) FROM photos x
-                WHERE x.google_place_id = gp.id OR x.custom_place_id = cp.id) AS participantCount,
+                WHERE x.custom_place_id = cp.id
+                   OR (x.google_place_id = gp.id AND x.expires_at > NOW() AND x.visibility IN ('PUBLIC', 'VISIBLE_TO_ALL')
+                       AND NOT EXISTS (SELECT 1 FROM user_blocks b
+                    WHERE (b.blocker_id = x.uploader_id AND b.blocked_id = :viewerId)
+                       OR (b.blocked_id = x.uploader_id AND b.blocker_id = :viewerId)))) AS participantCount,
                o.id::text AS ownerId,
                o.username AS ownerUsername,
                o.profile_image_url AS ownerProfileImageUrl

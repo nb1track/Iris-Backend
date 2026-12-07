@@ -23,7 +23,8 @@ public class SpotAccessService {
 
     private static final BCryptPasswordEncoder ENCODER = new BCryptPasswordEncoder();
     private static final double EARTH_RADIUS_METERS = 6_371_000;
-    private static final double USER_RADIUS_METERS = 50;
+    /** Kreis um den User; steht als 50 auch in den SQL-Abfragen. */
+    static final double USER_RADIUS_METERS = 50;
 
     private final CustomPlaceRepository placeRepository;
     private final CustomPlaceAccessRepository accessRepository;

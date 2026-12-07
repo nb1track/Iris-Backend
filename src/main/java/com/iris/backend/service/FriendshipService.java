@@ -218,10 +218,11 @@ public class FriendshipService {
         }
         if (googlePlaceId != null) {
             GooglePlace place = googlePlaceRepository.findById(googlePlaceId).orElseThrow(FriendshipService::placeNotFound);
-            return getFriendsWithin(currentUser, place.getLocation(), place.getRadiusMeters());
+            int radius = place.getRadiusMeters() == null ? 100 : place.getRadiusMeters();
+            return getFriendsWithin(currentUser, place.getLocation(), radius + SpotAccessService.USER_RADIUS_METERS);
         }
         CustomPlace place = customPlaceRepository.findById(customPlaceId).orElseThrow(FriendshipService::placeNotFound);
-        return getFriendsWithin(currentUser, place.getLocation(), place.getRadiusMeters());
+        return getFriendsWithin(currentUser, place.getLocation(), place.getRadiusMeters() + SpotAccessService.USER_RADIUS_METERS);
     }
 
     public List<UserDTO> getNearbyFriends(User currentUser, Point location) {

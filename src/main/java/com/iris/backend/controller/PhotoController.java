@@ -9,6 +9,7 @@ import com.iris.backend.dto.PhotoUploadResponse;
 import com.iris.backend.model.User;
 import com.iris.backend.service.PhotoLikeService;
 import com.iris.backend.service.PhotoService;
+import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
@@ -16,6 +17,7 @@ import org.springframework.web.multipart.MultipartFile;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.io.IOException;
+import java.time.OffsetDateTime;
 import java.util.Collections;
 import java.util.List;
 import java.util.UUID;
@@ -58,6 +60,14 @@ public class PhotoController {
     @PostMapping("/batch")
     public List<PhotoResponseDTO> getPhotosByIds(@AuthenticationPrincipal User user, @RequestBody List<UUID> photoIds) {
         return photoService.getPhotoDTOsByIds(photoIds, user);
+    }
+
+    /** Fotos von Freunden, neueste zuerst, 50 pro Seite. Nächste Seite: before = timestamp des letzten Fotos. */
+    @GetMapping("/friends")
+    public List<PhotoResponseDTO> getFriendsPhotos(@AuthenticationPrincipal User user,
+                                                   @RequestParam(required = false)
+                                                   @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME) OffsetDateTime before) {
+        return photoService.getFriendsPhotos(before, user);
     }
 
     @DeleteMapping("/{photoId}")

@@ -13,10 +13,7 @@ import com.iris.backend.repository.PhotoRepository;
 import com.iris.backend.repository.PhotoRepository.GooglePlaceStats;
 import com.iris.backend.repository.PhotoRepository.PhotoStats;
 import com.iris.backend.repository.PhotoRepository.SpotStats;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
-import org.springframework.context.annotation.Lazy; // <-- WICHTIG: Neuer Import!
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Service;
@@ -40,12 +37,10 @@ import java.util.stream.Stream;
 @Transactional(readOnly = true)
 public class GalleryFeedService {
 
-    private static final Logger logger = LoggerFactory.getLogger(GalleryFeedService.class);
     private final CustomPlaceRepository customPlaceRepository;
     private final GooglePlaceRepository googlePlaceRepository;
     private final PhotoRepository photoRepository;
     private final GcsStorageService gcsStorageService;
-    private final GoogleApiService googleApiService;
 
     // NEU: Kein @Value mehr hier oben! Das Feld ist jetzt final.
     private final String photosBucketName;
@@ -56,39 +51,23 @@ public class GalleryFeedService {
                               GooglePlaceRepository googlePlaceRepository,
                               PhotoRepository photoRepository,
                               GcsStorageService gcsStorageService,
-                              @Lazy GoogleApiService googleApiService, // <-- Bricht versteckte Zyklen auf!
                               @Value("${gcs.bucket.photos.name}") String photosBucketName,
                               @Value("${gcs.bucket.profile-images.name}") String profileImagesBucketName) {
         this.customPlaceRepository = customPlaceRepository;
         this.googlePlaceRepository = googlePlaceRepository;
         this.photoRepository = photoRepository;
         this.gcsStorageService = gcsStorageService;
-        this.googleApiService = googleApiService;
         this.photosBucketName = photosBucketName;
         this.profileImagesBucketName = profileImagesBucketName;
     }
 
-    @Transactional(readOnly = false)
+    /** Alle Orte, an denen der User gerade ist. */
     public List<GalleryFeedItemDTO> getTaggablePlaces(double latitude, double longitude) {
-        List<CustomPlace> customPlaces = customPlaceRepository.findActivePlacesForUserLocation(latitude, longitude);
-        List<GooglePlace> localGooglePlaces = googlePlaceRepository.findActivePlacesForUserLocation(latitude, longitude);
-        List<GalleryFeedItemDTO> googlePlaceDTOs;
-
-        if (localGooglePlaces.isEmpty()) {
-            logger.info("Keine lokalen Google Places gefunden. Rufe Google API für lat={}, lon={}", latitude, longitude);
-            googlePlaceDTOs = googleApiService.findNearbyPlaces(latitude, longitude);
-        } else {
-            googlePlaceDTOs = toGoogleItems(localGooglePlaces);
-        }
-
-        Stream<GalleryFeedItemDTO> combinedStream = Stream.concat(
-                googlePlaceDTOs.stream(),
-                toSpotItems(customPlaces).stream()
-        );
-
-        return combinedStream
+        return Stream.concat(
+                        toGoogleItems(googlePlaceRepository.findActivePlacesForUserLocation(latitude, longitude)).stream(),
+                        toSpotItems(customPlaceRepository.findActivePlacesForUserLocation(latitude, longitude)).stream())
                 .sorted(Comparator.comparing(GalleryFeedItemDTO::name))
-                .collect(Collectors.toList());
+                .toList();
     }
 
     public List<GalleryFeedItemDTO> getTrendingSpots() {

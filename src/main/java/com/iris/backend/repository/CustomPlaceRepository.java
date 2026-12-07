@@ -16,21 +16,19 @@ import java.util.UUID;
 @Repository
 public interface CustomPlaceRepository extends JpaRepository<CustomPlace, UUID> {
 
+    /** Laufende Spots, an denen man ist (siehe GooglePlaceRepository). */
+    default List<CustomPlace> findActivePlacesForUserLocation(double latitude, double longitude) {
+        return findWithOwnerByIdIn(findActiveIdsForUserLocation(latitude, longitude));
+    }
+
     @Query(value = """
-        SELECT * FROM custom_places cp
-        WHERE (cp.is_live = true OR cp.scheduled_live_at <= NOW())
+        SELECT cp.id FROM custom_places cp
+        WHERE (cp.is_live OR cp.scheduled_live_at <= NOW())
           AND cp.expires_at > NOW()
-          AND ST_DWithin(
-              cp.location,
-              ST_MakePoint(:longitude, :latitude)::geography,
-              cp.radius_meters
-          )
-        ORDER BY cp.created_at DESC -- Oder eine andere sinnvolle Sortierung
+          AND ST_DWithin(cp.location, ST_MakePoint(:longitude, :latitude)::geography, 1050)
+          AND ST_DWithin(cp.location, ST_MakePoint(:longitude, :latitude)::geography, cp.radius_meters + 50)
         """, nativeQuery = true)
-    List<CustomPlace> findActivePlacesForUserLocation(
-            @Param("latitude") double latitude,
-            @Param("longitude") double longitude
-    );
+    List<UUID> findActiveIdsForUserLocation(@Param("latitude") double latitude, @Param("longitude") double longitude);
 
     @EntityGraph(attributePaths = "owner")
     List<CustomPlace> findAllByOwnerOrderByCreatedAtDesc(User owner);
@@ -60,8 +58,8 @@ public interface CustomPlaceRepository extends JpaRepository<CustomPlace, UUID> 
     /** Welcher dieser User steht gerade an welchem laufenden Spot? */
     @Query(value = """
         SELECT u.id AS userId, cp.id AS placeId FROM users u
-        JOIN custom_places cp ON ST_DWithin(cp.location, u.last_location, 1000)
-                             AND ST_DWithin(cp.location, u.last_location, cp.radius_meters)
+        JOIN custom_places cp ON ST_DWithin(cp.location, u.last_location, 1050)
+                             AND ST_DWithin(cp.location, u.last_location, cp.radius_meters + 50)
         WHERE u.id IN (:userIds)
           AND (cp.is_live OR cp.scheduled_live_at <= NOW())
           AND cp.expires_at > NOW()

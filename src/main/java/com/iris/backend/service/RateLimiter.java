@@ -19,14 +19,18 @@ public class RateLimiter {
 
     /** Wirft 429, wenn key mehr als maxPerMinute Mal pro Minute vorkommt. */
     public void check(String key, int maxPerMinute) {
+        if (!tryAcquire(key, maxPerMinute)) {
+            throw new ResponseStatusException(HttpStatus.TOO_MANY_REQUESTS, "Too many requests. Try again in a minute.");
+        }
+    }
+
+    public boolean tryAcquire(String key, int maxPerMinute) {
         long now = System.currentTimeMillis();
         if (windows.size() > 10_000) {
             windows.values().removeIf(w -> now - w.start() >= WINDOW_MILLIS);
         }
         Window window = windows.compute(key, (k, w) -> w == null || now - w.start() >= WINDOW_MILLIS
                 ? new Window(now, 1) : new Window(w.start(), w.count() + 1));
-        if (window.count() > maxPerMinute) {
-            throw new ResponseStatusException(HttpStatus.TOO_MANY_REQUESTS, "Too many requests. Try again in a minute.");
-        }
+        return window.count() <= maxPerMinute;
     }
 }
